@@ -42,7 +42,7 @@ notamify auth status             # which one each command uses
 
 ```bash
 notamify notams active EPWA EGLL --start now --hours 24
-notamify affected EPWA --affected CLOSED:RUNWAY
+notamify affected EPWA --effect CLOSED:RUNWAY
 notamify notams get NOTAM_ID
 notamify briefing airport EPWA
 notamify briefing flight create --origin EPWA@now/+2h --destination EGLL@+2h/+3h --aircraft B738 --wait

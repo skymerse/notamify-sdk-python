@@ -100,11 +100,17 @@ class NotamCommandTests(CLITestCase):
         self.assertIsNone(data["next_page"])
         self.assertEqual(data["pages_fetched"], 2)
 
-    def test_effect_is_an_alias_of_affected(self):
+    def test_affected_still_works_but_is_not_listed(self):
         self.api.route("GET", "/notams", paged_notams(0))
-        self.run_json("affected", "EPWA", "EGLL", "--effect", "CLOSED", "--affected", ":taxiway")
+        self.run_json("affected", "EPWA", "EGLL", "--affected", "CLOSED", "--effect", ":taxiway")
         query = self.api.last("GET", "/notams").query
         self.assertEqual(query["affected_element"], ["effect:CLOSED", "type:TAXIWAY"])
+        for command in (["affected"], ["notams", "active"], ["watcher", "listeners", "create"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()) as captured:
+                main([*command, "--help"])
+            out = captured.getvalue()
+            self.assertIn("--effect EFFECT[:TYPE]", out)
+            self.assertNotIn("--affected", out)
 
     def test_fields_keep_dotted_paths(self):
         self.api.route("GET", "/notams", paged_notams(1))
@@ -115,7 +121,7 @@ class NotamCommandTests(CLITestCase):
         self.api.route("GET", "/notams", paged_notams(0))
         self.run_json(
             "notams", "active", "EPWA", "--start", "2026-11-09T10:00:00Z", "--hours", "6",
-            "--affected", "closed:runway", "--affected", ":taxiway", "--category", "aerodrome", "--no-est",
+            "--effect", "closed:runway", "--effect", ":taxiway", "--category", "aerodrome", "--no-est",
         )
         query = self.api.last("GET", "/notams").query
         self.assertEqual(query["starts_at"], ["2026-11-09T10:00:00Z"])
@@ -178,7 +184,7 @@ class ReviewRegressionTests(CLITestCase):
             return 200, {"notams": items, "total_count": 90, "page": n, "per_page": 30}
 
         self.api.route("GET", "/notams", page)
-        code, data, _ = self.run_json("notams", "active", "EGLL", "--affected", "CLOSED:RUNWAY")
+        code, data, _ = self.run_json("notams", "active", "EGLL", "--effect", "CLOSED:RUNWAY")
         self.assertEqual(code, 0)
         self.assertFalse(data["complete"])
         self.assertEqual(data["next_page"], 2)
@@ -347,7 +353,7 @@ class WatcherTests(CLITestCase):
         self.api.route("POST", "/listeners", lambda req: (201, {**req.body, "id": "l2", "webhook_secret": "nmf_wh_secret"}))
         code, data, err = self.run_json(
             "watcher", "listeners", "create", "--name", "dev", "--mode", "sandbox",
-            "--webhook-url", "https://example.com/dev", "--affected", "CLOSED:RUNWAY", "--yes",
+            "--webhook-url", "https://example.com/dev", "--effect", "CLOSED:RUNWAY", "--yes",
         )
         self.assertEqual(code, 0, err)
         self.assertEqual(data["listener"]["webhook_secret"], "nmf_wh_secret")

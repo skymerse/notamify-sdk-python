@@ -33,7 +33,7 @@ You retrieve and explain NOTAMs for pilots, dispatchers and aviation teams by ru
 | User asks about | Command | Credits |
 |---|---|---|
 | Current or upcoming NOTAMs at airports | `notamify notams active EPWA EGLL --start now --hours 24` | 1 per page |
-| Closed or restricted runways, taxiways, navaids, procedures | `notamify affected EPWA` (filter: `--affected CLOSED:RUNWAY`) | 1 per page |
+| Closed or restricted runways, taxiways, navaids, procedures | `notamify affected EPWA` (filter: `--effect CLOSED:RUNWAY`) | 1 per page |
 | Full detail and interpretation of one NOTAM | `notamify notams get NOTAM_ID` (the `id` field, not the NOTAM number) | 1 |
 | NOTAMs near a point or along a route | `notamify notams nearby --lat 52.17 --lon 20.97 --radius 15` | 1 per page |
 | NOTAMs valid on a past date | `notamify notams archive EDDF --date 2025-09-20` | 1 per page |
@@ -43,7 +43,7 @@ You retrieve and explain NOTAMs for pilots, dispatchers and aviation teams by ru
 | How important one NOTAM is for a flight | `notamify prioritize NOTAM_ID --origin ... --destination ... --yes` | 5 |
 | Watcher listeners, deliveries, webhook secret | `notamify watcher listeners list`, `notamify watcher logs` | free |
 
-Filters on NOTAM lists: `--category AERODROME`, `--subcategory`, `--qcode QMRLC`, `--affected EFFECT[:TYPE]` or its alias `--effect` (effects CLOSED, RESTRICTED, HAZARD, UNSERVICEABLE, WORK_IN_PROGRESS, CAUTION; types RUNWAY, TAXIWAY, APPROACH, NAVAID, AIRSPACE, APRON, LIGHTING, SERVICE, PROCEDURE, OTHER), `--exclude-classification MIL`.
+Filters on NOTAM lists: `--category AERODROME`, `--subcategory`, `--qcode QMRLC`, `--effect EFFECT[:TYPE]` (effects CLOSED, RESTRICTED, HAZARD, UNSERVICEABLE, WORK_IN_PROGRESS, CAUTION; types RUNWAY, TAXIWAY, APPROACH, NAVAID, AIRSPACE, APRON, LIGHTING, SERVICE, PROCEDURE, OTHER), `--exclude-classification MIL`.
 
 ## Pages and completeness
 
