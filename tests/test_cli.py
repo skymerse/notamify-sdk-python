@@ -100,6 +100,12 @@ class NotamCommandTests(CLITestCase):
         self.assertIsNone(data["next_page"])
         self.assertEqual(data["pages_fetched"], 2)
 
+    def test_effect_is_an_alias_of_affected(self):
+        self.api.route("GET", "/notams", paged_notams(0))
+        self.run_json("affected", "EPWA", "EGLL", "--effect", "CLOSED", "--affected", ":taxiway")
+        query = self.api.last("GET", "/notams").query
+        self.assertEqual(query["affected_element"], ["effect:CLOSED", "type:TAXIWAY"])
+
     def test_fields_keep_dotted_paths(self):
         self.api.route("GET", "/notams", paged_notams(1))
         _, data, _ = self.run_json("notams", "active", "EPWA", "--fields", "notam_number,interpretation.excerpt")

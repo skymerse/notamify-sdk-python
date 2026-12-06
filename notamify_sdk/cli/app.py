@@ -246,6 +246,7 @@ def _add_interpretation_filters(group: Any) -> None:
     group.add_argument("--subcategory", action="append", metavar="SUBCATEGORY", help="interpretation subcategory")
     group.add_argument(
         "--affected",
+        "--effect",
         action="append",
         metavar="EFFECT[:TYPE]",
         help="affected element filter, e.g. CLOSED:RUNWAY, CLOSED, :TAXIWAY (applied after paging)",
@@ -321,7 +322,7 @@ def _add_listener_fields(parser: argparse.ArgumentParser) -> None:
     filters.add_argument("--qcode", action="append", type=str.upper, metavar="QCODE", help="Q-code")
     filters.add_argument("--notam-type", action="append", type=str.upper, metavar="TYPE", help="NOTAM type: N, R, C")
     filters.add_argument("--airport-type", action="append", metavar="TYPE", help="airport type, e.g. large_airport")
-    filters.add_argument("--affected", action="append", metavar="EFFECT[:TYPE]", help="affected element filter")
+    filters.add_argument("--affected", "--effect", action="append", metavar="EFFECT[:TYPE]", help="affected element filter")
     filters.add_argument(
         "--filters-json",
         metavar="JSON",

@@ -43,7 +43,7 @@ You retrieve and explain NOTAMs for pilots, dispatchers and aviation teams by ru
 | How important one NOTAM is for a flight | `notamify prioritize NOTAM_ID --origin ... --destination ... --yes` | 5 |
 | Watcher listeners, deliveries, webhook secret | `notamify watcher listeners list`, `notamify watcher logs` | free |
 
-Filters on NOTAM lists: `--category AERODROME`, `--subcategory`, `--qcode QMRLC`, `--affected EFFECT[:TYPE]` (effects CLOSED, RESTRICTED, HAZARD, UNSERVICEABLE, WORK_IN_PROGRESS, CAUTION; types RUNWAY, TAXIWAY, APPROACH, NAVAID, AIRSPACE, APRON, LIGHTING, SERVICE, PROCEDURE, OTHER), `--exclude-classification MIL`.
+Filters on NOTAM lists: `--category AERODROME`, `--subcategory`, `--qcode QMRLC`, `--affected EFFECT[:TYPE]` or its alias `--effect` (effects CLOSED, RESTRICTED, HAZARD, UNSERVICEABLE, WORK_IN_PROGRESS, CAUTION; types RUNWAY, TAXIWAY, APPROACH, NAVAID, AIRSPACE, APRON, LIGHTING, SERVICE, PROCEDURE, OTHER), `--exclude-classification MIL`.
 
 ## Pages and completeness
 
