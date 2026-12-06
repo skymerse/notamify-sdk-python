@@ -28,7 +28,7 @@ notamify --version
 notamify auth login                                    # sign in with your Notamify account (browser)
 notamify auth login --api-key                          # or use an API key from https://notamify.com/api-manager
 notamify notams active EPWA EGLL --start now --hours 24
-notamify affected EPWA --affected CLOSED:RUNWAY
+notamify affected EPWA --effect CLOSED:RUNWAY
 notamify briefing flight create --origin EPWA@now/+2h --destination EGLL@+2h/+3h --aircraft B738 --wait
 notamify watcher listeners list
 notamify webhook listen --tunnel
