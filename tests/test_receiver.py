@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import time
@@ -55,6 +56,38 @@ class ReceiverTests(unittest.TestCase):
                 request.urlopen(req, timeout=2)
             self.assertEqual(ctx.exception.code, 400)
             self.assertIsNone(receiver.last_event)
+        finally:
+            receiver.stop()
+
+    def _post_with_content_length(self, base_url, value, body=b""):
+        conn = http.client.HTTPConnection(base_url.removeprefix("http://"), timeout=2)
+        try:
+            conn.putrequest("POST", "/")
+            if value is not None:
+                conn.putheader("Content-Length", value)
+            conn.endheaders(body)
+            return conn.getresponse().status
+        finally:
+            conn.close()
+
+    def test_receiver_rejects_invalid_content_length(self):
+        receiver, base_url = self._start_receiver(secret="", require_signature=True, allow_unsigned_dev=True)
+        try:
+            for value in ("abc", "-5", "+5", "", "1_0", "1.5"):
+                with self.subTest(content_length=value):
+                    self.assertEqual(self._post_with_content_length(base_url, value), 400)
+                    self.assertIsNone(receiver.last_event)
+        finally:
+            receiver.stop()
+
+    def test_receiver_accepts_zero_missing_and_padded_content_length(self):
+        receiver, base_url = self._start_receiver(secret="", require_signature=True, allow_unsigned_dev=True)
+        try:
+            # An empty body is not a JSON object, so it is still a 400 from the body check.
+            self.assertEqual(self._post_with_content_length(base_url, "0"), 400)
+            self.assertEqual(self._post_with_content_length(base_url, None), 400)
+            self.assertEqual(self._post_with_content_length(base_url, " 2 ", b"{}"), 202)
+            self.assertIsNotNone(receiver.last_event)
         finally:
             receiver.stop()
 

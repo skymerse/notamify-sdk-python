@@ -78,7 +78,13 @@ class WebhookReceiver:
                     self.end_headers()
                     return
 
-                length = int(self.headers.get("Content-Length", "0"))
+                raw_length = self.headers.get("Content-Length", "0").strip()
+                if not (raw_length.isascii() and raw_length.isdigit()):
+                    self.send_response(HTTPStatus.BAD_REQUEST)
+                    self.end_headers()
+                    return
+
+                length = int(raw_length)
                 if length > _MAX_BODY:
                     self.send_response(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
                     self.end_headers()
