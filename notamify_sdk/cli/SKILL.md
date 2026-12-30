@@ -35,11 +35,11 @@ You retrieve and explain NOTAMs for pilots, dispatchers and aviation teams by ru
 | Current or upcoming NOTAMs at airports | `notamify notams active EPWA EGLL --start now --hours 24` | 1 per page |
 | Closed or restricted runways, taxiways, navaids, procedures | `notamify affected EPWA` (filter: `--effect CLOSED:RUNWAY`) | 1 per page |
 | Full detail and interpretation of one NOTAM | `notamify notams get NOTAM_ID` (the `id` field, not the NOTAM number) | 1 |
-| NOTAMs near a point or along a route | `notamify notams nearby --lat 52.17 --lon 20.97 --radius 15` | 1 per page |
+| NOTAMs near a point | `notamify notams nearby --lat 52.17 --lon 20.97 --radius 15` | 1 per page |
 | NOTAMs valid on a past date | `notamify notams archive EDDF --date 2025-09-20` | 1 per page |
 | NOTAMs that recently stopped being active | `notamify notams expired EPWA --after -3d` | 1 per page |
 | Quick airport briefing | `notamify briefing airport EPWA --yes` | 2 |
-| Flight briefing between airports | `notamify briefing flight create --origin EPWA@now/+2h --destination EGLL@+2h/+3h --aircraft B738 --yes --wait` | 5 |
+| Flight briefing, including NOTAMs along the route | `notamify briefing flight create --origin EPWA@now/+2h --destination EGLL@+2h/+3h --aircraft B738 --yes` | 5 |
 | How important one NOTAM is for a flight | `notamify prioritize NOTAM_ID --origin ... --destination ... --yes` | 5 |
 | Watcher listeners, deliveries, webhook secret | `notamify watcher listeners list`, `notamify watcher logs` | free |
 
@@ -47,13 +47,26 @@ Filters on NOTAM lists: `--category AERODROME`, `--subcategory`, `--qcode QMRLC`
 
 ## Pages and completeness
 
-Each list result has `total_count`, `complete` and `next_page`. When `complete` is false, more NOTAMs exist: do not claim you have them all. Fetch `--page N`, or `--all` (needs `--yes`, up to 20 pages).
+Each list result has `total_count`, `complete` and `next_page`. When `complete` is false, more NOTAMs exist: do not claim you have them all. Fetch `--page N`, or `--all` (needs `--yes`, up to 20 pages). Category and affected-element filters apply after paging, so a short page does not mean the end.
 
 ## Credits and confirmation
 
 A command that may spend more than one credit (`--all`, briefings, prioritize), or that changes Watcher state (create, update or delete a listener, rotate the secret), exits 4 without `--yes`. The JSON error on stderr has `credits_estimate` and `confirm_command`. Tell the user what it will do and cost, and run `confirm_command` only after they agree. `--dry-run` shows the request and estimated cost without sending anything.
 
-Flight briefings are asynchronous. `--wait` polls until done. Otherwise poll with `notamify briefing flight wait UUID`; polling is free. A failed briefing (exit 1, code `briefing_failed`) is final: report it and stop polling. A briefing is only visible to the sign-in method that created it (account or API key). If `--wait` fails after the job was accepted (stderr has `{"event": "briefing_accepted", "uuid": ...}` and the error has `uuid`), do not create it again: poll that UUID. Results are complete only when `complete` is true; category and affected-element filters apply after paging, so a short page does not mean the end.
+## Flight briefings
+
+`briefing flight create` waits for the finished briefing and prints it. That can take a few minutes. The command gives up after five (`--wait-timeout`), so allow it six or run it in the background. If you cannot wait, add `--no-wait`: it returns the job UUID at once, and `notamify briefing flight wait UUID` (free) prints the briefing when it is ready.
+
+- Never create the same briefing twice. Once a job is accepted, stderr has `{"event": "briefing_accepted", "uuid": ..., "next": ...}`. If the command is then cut off or exits 7, run the `next` command to pick the job up again.
+- A failed briefing (exit 1, code `briefing_failed`) is final: report it and stop. A briefing is only visible to the sign-in method that created it (account or API key).
+
+With both `--origin` and `--destination`, the briefing also covers NOTAMs along the way. These options refine that part, and `prioritize` takes them too:
+
+- `--route "N0480F360 SOXER DCT OBOKA DCT LAM"`: the filed ATC route. Without it the direct track is assessed. Use the route the user gives you, copy it exactly and never make one up: a point that is not recognised is skipped without a warning.
+- `--departure-time` and `--arrival-time`: planned take-off and landing. With both, NOTAMs are checked at the time the flight passes them.
+- `--cruise-altitude`: in feet (FL360 is 36000), for a route that does not state a level. `--corridor`: NM to look on each side of the track, 1-100 (default 10).
+
+If the briefing text has an "En-route coverage" note, the route was not fully checked, or not at all: tell the user. If the command exits 3 with code `api_key_required` and `rejected_fields`, account sign-in does not accept those options, and nothing was charged. Ask the user whether to use an API key or go without them; do not drop them silently.
 
 ## Exit codes
 

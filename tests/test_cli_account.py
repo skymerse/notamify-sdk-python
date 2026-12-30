@@ -1,13 +1,15 @@
+import json
 import os
 import unittest
 from unittest import mock
 
+from notamify_sdk.cli.app import ROUTE_FLAGS
+
 from tests._fake_account import FakeAccountServer, ToolFailure, approve_in_background
 from tests._fake_api import paged_notams, sample_notam
-from tests.test_cli import CLITestCase
+from tests.test_cli import FLIGHT, JOB, CLITestCase
 
 BILLING = {"credits_used": 1, "pricing_mode": "promotion"}
-JOB = "22222222-2222-2222-2222-222222222222"
 
 
 def summarized(notam: dict) -> dict:
@@ -105,9 +107,9 @@ class AccountCommandTests(AccountCLITestCase):
         code, _, err = self.run_json(*argv)
         self.assertEqual(code, 4)
         self.assertEqual(err["error"]["credits_estimate"], "1 credit, account rate")
-        self.run_json(*argv, "--yes")
-        self.run_json(*argv, "--yes")
-        self.run_json(*argv, "--yes", "--idempotency-key", "retry-1")
+        for extra in ([], [], ["--idempotency-key", "retry-1"]):
+            code, data, err = self.run_json(*argv, "--yes", "--no-wait", *extra)
+            self.assertEqual((code, data["job"]["uuid"]), (0, JOB), err)
         keys = [args["idempotency_key"] for name, args in self.account.tool_calls if name == "create_flight_briefing"]
         # A new key per run (a failed request's key stays reserved); an explicit key is sent as given.
         self.assertEqual(len(keys), 3)
@@ -116,6 +118,74 @@ class AccountCommandTests(AccountCLITestCase):
         self.assertEqual(keys[2], "retry-1")
         body = self.account.tool_calls[0][1]
         self.assertEqual(body["locations"][0]["starts_at"], "2026-11-09T08:00:00Z")
+
+    def test_waited_briefing_reports_what_was_charged(self):
+        self.account.tool("create_flight_briefing", {"uuid": JOB, "status_url": "/x", "mcp_billing": BILLING})
+        self.account.tool(
+            "get_flight_briefing",
+            lambda args: {"uuid": args["briefing_id"], "status": "completed", "created_at": "2026-11-08T10:00:00Z", "updated_at": "2026-11-08T10:01:00Z"},
+        )
+        code, out, err = self.run_cli("briefing", "flight", "create", *FLIGHT, "--yes")
+        self.assertEqual(code, 0, err)
+        charge = {"auth": "account", "credits_estimate": 1, "credits_charged": 1, "pricing_mode": "promotion"}
+        self.assertEqual(json.loads(err), {"event": "briefing_accepted", "uuid": JOB, **charge, "next": f"notamify briefing flight wait {JOB}"})
+        data = json.loads(out)
+        self.assertEqual(data["job"]["status"], "completed")
+        self.assertEqual({k: data[k] for k in charge}, charge)
+
+    def test_route_the_server_does_not_accept_is_refused_before_confirming(self):
+        old_fields = ("locations", "aircraft_type", "idempotency_key", "notam_id")
+        self.account.tool("create_flight_briefing", {"uuid": JOB, "mcp_billing": BILLING}, accepts=old_fields)
+        self.account.tool("prioritize_notam_for_flight", {"notams": [], "mcp_billing": BILLING}, accepts=old_fields)
+        for command in (["briefing", "flight", "create"], ["prioritize", "N1"]):
+            for confirm in ([], ["--yes"]):
+                with self.subTest(command=command[0], confirm=confirm):
+                    code, _, err = self.run_json(*command, *FLIGHT, "--route", "SOXER DCT LAM", "--corridor", "20", *confirm)
+                    self.assertEqual((code, err["error"]["code"]), (3, "api_key_required"))
+                    self.assertEqual(err["error"]["rejected_fields"], ["filed_route", "corridor_nm"])
+                    self.assertIn("--auth api-key", err["error"]["remediation"])
+        self.assertEqual(self.account.tool_calls, [])
+
+    def test_follow_up_command_keeps_the_sign_in_that_can_see_the_job(self):
+        # Signed in both ways; the default sign-in, the account, cannot see a job created with the key.
+        self.config.write_text('{"token": "test-api-key"}')
+
+        def missing(args):
+            raise ToolFailure("Briefing not found for your connected app.")
+
+        self.account.tool("get_flight_briefing", missing)
+        job = {"uuid": JOB, "status": "processing", "created_at": "2026-11-08T10:00:00Z", "updated_at": "2026-11-08T10:01:00Z"}
+        self.api.route("POST", "/notams/briefing", (201, {"uuid": JOB, "status": "pending", "status_url": "/x"}))
+        self.api.route("GET", f"/notams/briefing/{JOB}", lambda req: (202, job))
+        argv = ["briefing", "flight", "create", *FLIGHT, "--auth", "api-key", "--yes"]
+        expected = f"notamify briefing flight wait {JOB} --auth api-key"
+        code, _, err = self.run_cli(*argv, "--wait-timeout", "0")
+        accepted, failed = (json.loads(line) for line in err.splitlines())
+        self.assertEqual((code, accepted["next"]), (7, expected))
+        self.assertIn(f"`{expected}`", failed["error"]["remediation"])
+
+        code, data, _ = self.run_json(*argv, "--no-wait")
+        self.assertEqual((code, data["next"]), (0, expected))
+        job["status"] = "completed"
+        code, data, err = self.run_json(*data["next"].split()[1:])
+        self.assertEqual((code, data["job"]["status"]), (0, "completed"), err)
+
+    def test_route_is_sent_when_the_server_accepts_it(self):
+        self.account.tool(
+            "create_flight_briefing",
+            {"uuid": JOB, "mcp_billing": BILLING},
+            accepts=("locations", "idempotency_key", *ROUTE_FLAGS),
+        )
+        code, _, err = self.run_json("briefing", "flight", "create", *FLIGHT, "--route", "SOXER DCT LAM", "--yes", "--no-wait")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.account.tool_calls[-1][1]["filed_route"], "SOXER DCT LAM")
+
+    def test_flights_without_a_route_need_no_schema_check(self):
+        self.account.tool("create_flight_briefing", {"uuid": JOB, "mcp_billing": BILLING}, accepts=("locations", "idempotency_key"))
+        before = self.account.tool_listings
+        code, _, err = self.run_json("briefing", "flight", "create", *FLIGHT, "--yes", "--no-wait")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.account.tool_listings, before)
 
     def test_polling_waits_out_the_rate_limit(self):
         calls = {"n": 0}
