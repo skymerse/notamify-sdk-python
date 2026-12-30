@@ -73,7 +73,7 @@ notamify briefing flight create --aircraft B738 \
   --departure-time 2026-11-09T09:00Z --arrival-time 2026-11-09T11:30Z
 ```
 
-`--corridor` is how far to look on each side of the track, in NM. `--cruise-altitude` is in feet, for a route that does not state a level. With both times, NOTAMs are checked at the time the flight passes them. If your sign-in does not accept these options, the command says so before it charges anything.
+`--corridor` is how far to look on each side of the track, in NM. `--cruise-altitude` is in feet, for a route that does not state a level. With both times, NOTAMs are checked at the time the flight passes them. Check the route before you send it: a point that is not recognised is skipped without a warning. If your sign-in does not accept these options, the command says so before it charges anything.
 
 ## For AI agents
 

@@ -62,11 +62,11 @@ A command that may spend more than one credit (`--all`, briefings, prioritize), 
 
 With both `--origin` and `--destination`, the briefing also covers NOTAMs along the way. These options refine that part, and `prioritize` takes them too:
 
-- `--route "N0480F360 SOXER DCT OBOKA DCT LAM"`: the filed ATC route. Without it the direct track is assessed. Use the route the user gives you and never make one up.
+- `--route "N0480F360 SOXER DCT OBOKA DCT LAM"`: the filed ATC route. Without it the direct track is assessed. Use the route the user gives you, copy it exactly and never make one up: a point that is not recognised is skipped without a warning.
 - `--departure-time` and `--arrival-time`: planned take-off and landing. With both, NOTAMs are checked at the time the flight passes them.
 - `--cruise-altitude`: in feet (FL360 is 36000), for a route that does not state a level. `--corridor`: NM to look on each side of the track, 1-100 (default 10).
 
-If the briefing text has an "En-route coverage" note, the route was not fully checked, or not at all, for example because of a mistake in it: tell the user. If the command exits 3 with code `api_key_required` and `rejected_fields`, account sign-in does not accept those options, and nothing was charged. Ask the user whether to use an API key or go without them; do not drop them silently.
+If the briefing text has an "En-route coverage" note, the route was not fully checked, or not at all: tell the user. If the command exits 3 with code `api_key_required` and `rejected_fields`, account sign-in does not accept those options, and nothing was charged. Ask the user whether to use an API key or go without them; do not drop them silently.
 
 ## Exit codes
 

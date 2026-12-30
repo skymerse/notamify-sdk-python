@@ -147,7 +147,8 @@ print(status.status.value, status.response.briefing.text if status.response else
 - `corridor_nm` is how far to look on each side of the track (1-100, default 10).
 - With both `departure_datetime` and `arrival_datetime`, NOTAMs are checked at the time the flight passes them.
 - `cruise_level_ft` is the cruise altitude in feet, for a route that does not state a level.
-- If the en-route part cannot be assessed, for example because of a mistake in the route, the briefing still completes and says so in its text.
+- Check the route before you send it: a point that is not recognised is skipped without a warning, and the track runs straight between the points around it.
+- If the en-route part cannot be assessed, the briefing still completes and says so in its text.
 - A failed job is returned with `status == "failed"`, so a polling loop can stop on it.
 
 ### Watcher flow
