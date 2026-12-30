@@ -13,12 +13,14 @@ from unittest import mock
 from urllib import request
 
 from notamify_sdk.cli import build_parser, describe_commands, main
+from notamify_sdk.cli.app import ROUTE_FLAGS
 from notamify_sdk.cli.output import parse_time
 from notamify_sdk.signature import compute_signature
 
 from tests._fake_api import FakeAPI, paged_notams, sample_notam
 
 JOB = "22222222-2222-2222-2222-222222222222"
+FLIGHT = ["--origin", "EPWA@2026-11-09T08:00Z/2026-11-09T10:00Z", "--destination", "EGLL@2026-11-09T10:30Z/2026-11-09T13:00Z"]
 LISTENER = {
     "id": "l1",
     "name": "ops",
@@ -196,11 +198,14 @@ class ReviewRegressionTests(CLITestCase):
         self.api.route("POST", "/notams/briefing", (201, {"uuid": JOB, "status": "pending", "status_url": "/x"}))
         self.api.route("GET", f"/notams/briefing/{JOB}", (503, {"error": "unavailable"}))
         code, _, err = self.run_cli(
-            "briefing", "flight", "create", "--origin", "EPWA@2026-11-09T08:00Z/2026-11-09T10:00Z", "--yes", "--wait"
+            "briefing", "flight", "create", "--origin", "EPWA@2026-11-09T08:00Z/2026-11-09T10:00Z", "--yes"
         )
         self.assertEqual(code, 7)
         lines = [json.loads(line) for line in err.splitlines()]
-        self.assertEqual(lines[0], {"event": "briefing_accepted", "uuid": JOB})
+        self.assertEqual(lines[0], {
+            "event": "briefing_accepted", "uuid": JOB, "auth": "api_key", "credits_estimate": 5,
+            "next": f"notamify briefing flight wait {JOB}",
+        })
         self.assertEqual(lines[-1]["error"]["uuid"], JOB)
         self.assertIn("do not create it again", lines[-1]["error"]["remediation"])
 
@@ -300,12 +305,143 @@ class BriefingTests(CLITestCase):
         self.api.route("POST", "/notams/briefing", (201, {"uuid": JOB, "status": "pending", "status_url": "/x"}))
         polls = iter(["processing", "completed"])
         self.api.route("GET", f"/notams/briefing/{JOB}", lambda req: (200, self.job(next(polls))))
-        code, data, _ = self.run_json(*argv, "--yes", "--wait", "--interval", "0.5")
+        code, data, _ = self.run_json(*argv, "--yes", "--interval", "0.5")
         self.assertEqual(code, 0)
         self.assertEqual(data["job"]["status"], "completed")
+        self.assertEqual((data["auth"], data["credits_estimate"]), ("api_key", 5))
         body = self.api.last("POST", "/notams/briefing").body
         self.assertEqual(body["aircraft_type"], "B738")
         self.assertEqual(body["locations"][0], {"location": "EPWA", "type": "origin", "starts_at": "2026-11-09T08:00:00Z", "ends_at": "2026-11-09T10:00:00Z", "always_include_est": True})
+
+    def test_no_wait_returns_the_job_at_once(self):
+        self.api.route("POST", "/notams/briefing", (201, {"uuid": JOB, "status": "pending", "status_url": "/x"}))
+        code, out, err = self.run_cli("briefing", "flight", "create", *FLIGHT, "--yes", "--no-wait")
+        self.assertEqual((code, err), (0, ""))
+        data = json.loads(out)
+        self.assertEqual((data["job"]["uuid"], data["job"]["status"]), (JOB, "pending"))
+        self.assertEqual(data["next"], f"notamify briefing flight wait {JOB}")
+        self.assertEqual(data["credits_estimate"], 5)
+        self.assertEqual([(r.method, r.path) for r in self.api.requests], [("POST", "/notams/briefing")])
+
+    def test_old_wait_flag_still_works_but_is_not_listed(self):
+        self.api.route("POST", "/notams/briefing", (201, {"uuid": JOB, "status": "pending", "status_url": "/x"}))
+        self.api.route("GET", f"/notams/briefing/{JOB}", (200, self.job("completed")))
+        code, data, err = self.run_json("briefing", "flight", "create", *FLIGHT, "--yes", "--wait")
+        self.assertEqual((code, data["job"]["status"]), (0, "completed"), err)
+        with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()) as captured:
+            main(["briefing", "flight", "create", "--help"])
+        self.assertIn("--no-wait", captured.getvalue())
+        self.assertNotIn("--wait ", captured.getvalue())
+
+    def test_text_output_says_the_job_and_cost_before_waiting(self):
+        self.api.route("POST", "/notams/briefing", (201, {"uuid": JOB, "status": "pending", "status_url": "/x"}))
+        self.api.route("GET", f"/notams/briefing/{JOB}", (200, self.job("completed")))
+        code, out, err = self.run_cli("briefing", "flight", "create", *FLIGHT, "--yes", "--output", "text")
+        self.assertEqual(code, 0)
+        self.assertIn("All clear except RWY 11/29.", out)
+        self.assertIn(f"{JOB} accepted, ~5 credit(s)", err)
+        self.assertIn(f"notamify briefing flight wait {JOB}", err)
+
+    def test_interrupted_wait_keeps_the_job_and_the_output_contract(self):
+        self.api.route("POST", "/notams/briefing", (201, {"uuid": JOB, "status": "pending", "status_url": "/x"}))
+        self.api.route("GET", f"/notams/briefing/{JOB}", (202, self.job("processing")))
+        argv = ["briefing", "flight", "create", *FLIGHT, "--yes"]
+        with mock.patch("notamify_sdk.cli.app.time.sleep", side_effect=KeyboardInterrupt):
+            code, out, err = self.run_cli(*argv)
+            self.assertEqual((code, out), (130, ""))
+            self.assertEqual([json.loads(line)["uuid"] for line in err.splitlines()], [JOB])  # JSON lines only
+            code, _, err = self.run_cli(*argv, "--output", "text")
+        self.assertEqual(code, 130)
+        self.assertIn("keeps running", err)
+
+    def test_waiting_polls_slowly_and_checks_once_more_at_the_deadline(self):
+        self.api.route("GET", f"/notams/briefing/{JOB}", (202, self.job("processing")))
+        with fake_clock() as sleeps:
+            code, _, err = self.run_json("briefing", "flight", "wait", JOB, "--wait-timeout", "25")
+        self.assertEqual((code, err["error"]["code"]), (7, "timeout"))
+        self.assertEqual(sleeps, [10, 10, 5])
+        self.assertEqual(len(self.api.requests), 4)
+
+    def test_waiting_survives_the_api_rate_limit(self):
+        limited = (429, {"error": "rate limited"})  # no Retry-After
+        answers = iter([limited, limited, (200, self.job("completed"))])
+        self.api.route("GET", f"/notams/briefing/{JOB}", lambda req: next(answers))
+        with fake_clock() as sleeps:
+            code, data, err = self.run_json("briefing", "flight", "wait", JOB, "--interval", "1")
+        self.assertEqual((code, data["job"]["status"]), (0, "completed"), err)
+        self.assertEqual(sleeps, [10, 10])  # not the 1 second asked for: that would keep the limit used up
+
+        self.api.route("GET", f"/notams/briefing/{JOB}", limited)
+        with fake_clock() as sleeps:
+            code, _, err = self.run_json("briefing", "flight", "wait", JOB, "--wait-timeout", "35")
+        self.assertEqual((code, err["error"]["code"], err["error"]["uuid"]), (7, "rate_limited", JOB))
+        self.assertEqual(sum(sleeps), 30)
+
+    def test_route_flags_reach_both_flight_endpoints(self):
+        self.api.route("POST", "/notams/briefing", (201, {"uuid": JOB, "status": "pending", "status_url": "/x"}))
+        self.api.route("POST", "/notams/prioritisation", (200, {"notams": [], "total_count": 0, "page": 1, "per_page": 10}))
+        route = ["--route", "N0480F360 SOXER DCT OBOKA DCT LAM", "--cruise-altitude", "36000", "--corridor", "12.5",
+                 "--departure-time", "2026-11-09T09:00Z", "--arrival-time", "+2.5h"]
+        for argv, path in (
+            (["briefing", "flight", "create", *FLIGHT, *route, "--yes", "--no-wait"], "/notams/briefing"),
+            (["prioritize", "N1", *FLIGHT, *route, "--yes"], "/notams/prioritisation"),
+        ):
+            with self.subTest(path=path):
+                code, _, err = self.run_json(*argv)
+                self.assertEqual(code, 0, err)
+                body = self.api.last("POST", path).body
+                self.assertEqual({k: body[k] for k in ROUTE_FLAGS}, {
+                    "filed_route": "N0480F360 SOXER DCT OBOKA DCT LAM",
+                    "cruise_level_ft": 36000,
+                    "corridor_nm": 12.5,
+                    "departure_datetime": "2026-11-09T09:00:00Z",
+                    "arrival_datetime": "2026-11-09T11:30:00Z",  # counts from the departure
+                })
+
+    def test_route_fields_in_a_body_file(self):
+        self.api.route("POST", "/notams/briefing", (201, {"uuid": JOB, "status": "pending", "status_url": "/x"}))
+        body = {
+            "locations": [{"location": "EPWA", "type": "origin", "starts_at": "2026-11-09T08:00:00Z", "ends_at": "2026-11-09T10:00:00Z"}],
+            "filed_route": "SOXER DCT LAM",
+            "departure_datetime": "2026-11-09T09:00:00Z",
+        }
+        argv = ["briefing", "flight", "create", "--body", "-", "--yes", "--no-wait"]
+        code, _, err = self.run_json(*argv, stdin=json.dumps(body))
+        self.assertEqual(code, 0, err)
+        sent = self.api.last("POST", "/notams/briefing").body
+        self.assertEqual((sent["filed_route"], sent["departure_datetime"]), ("SOXER DCT LAM", "2026-11-09T09:00:00Z"))
+
+    def test_route_flags_are_checked_before_sending(self):
+        origin, destination = FLIGHT[:2], FLIGHT[2:]
+        body = ["--body", "request.json"]
+        for argv, message in (
+            ([*origin, "--route", "DCT"], "--destination to use --route"),
+            ([*destination, "--corridor", "20", "--arrival-time", "+2h"], "--destination to use --corridor, --arrival-time"),
+            ([*FLIGHT, "--route", " "], "--route is empty"),
+            ([*FLIGHT, "--departure-time", "+3h", "--arrival-time", "+0h"], "--arrival-time must be after"),
+            ([*FLIGHT, "--departure-time", "EPWA"], "invalid time"),
+            ([*FLIGHT, "--cruise-altitude", "0"], "cruise_level_ft"),
+            ([*FLIGHT, "--cruise-altitude", "FL360"], "--cruise-altitude"),
+            ([*FLIGHT, "--corridor", "101"], "corridor_nm"),
+            ([*body, "--route", "DCT"], "--body replaces"),
+            ([*body, "--corridor", "0"], "--body replaces"),
+        ):
+            for command in (["briefing", "flight", "create"], ["prioritize", "N1"]):
+                with self.subTest(command=command[0], argv=argv):
+                    code, _, err = self.run_json(*command, *argv, "--yes")
+                    self.assertEqual(code, 2)
+                    self.assertIn(message, err["error"]["message"])
+        self.assertEqual(self.api.requests, [])
+
+    def test_relative_route_times_may_be_negative(self):
+        code, data, err = self.run_json(
+            "briefing", "flight", "create", *FLIGHT, "--departure-time", "-30m", "--arrival-time", "+2h", "--dry-run"
+        )
+        self.assertEqual(code, 0, err)
+        body = data["request"]["body"]
+        departure, arrival = (parse_time(body[k]) for k in ("departure_datetime", "arrival_datetime"))
+        self.assertLess(departure, datetime.now(timezone.utc))
+        self.assertEqual((arrival - departure).total_seconds(), 7200)
 
     def test_wait_reports_failed_job_as_terminal(self):
         self.api.route("GET", f"/notams/briefing/{JOB}", (500, self.job("failed")))
@@ -410,6 +546,18 @@ class LocalCommandTests(CLITestCase):
         self.assertEqual(set(data["exit_codes"]), {"0", "1", "2", "3", "4", "5", "6", "7", "130"})
         for command in data["commands"]:
             self.assertTrue(command["summary"], command["command"])
+        create = next(c for c in data["commands"] if c["command"] == "briefing flight create")
+        arguments = {a["name"]: a for a in create["arguments"]}
+        self.assertLessEqual(set(ROUTE_FLAGS.values()), set(arguments))
+        self.assertNotIn("default", arguments["--no-wait"])  # its stored default is wait=True
+        self.assertEqual((arguments["--interval"]["default"], arguments["--wait-timeout"]["default"]), (10, 300))
+
+    def test_hidden_options_stay_out_of_the_manifest(self):
+        manifest = describe_commands(build_parser())
+        names = {(c["command"], a["name"]) for c in manifest["commands"] for a in c["arguments"]}
+        self.assertNotIn(("briefing flight create", "--wait"), names)
+        self.assertNotIn(("affected", "--affected"), names)
+        self.assertNotIn("SUPPRESS", json.dumps(manifest))
 
     def test_every_command_has_help(self):
         manifest = describe_commands(build_parser())
@@ -495,6 +643,20 @@ class ParseTimeTests(unittest.TestCase):
         self.assertEqual(parse_time("+2d", base=self.base), datetime(2026, 11, 10, 12, tzinfo=timezone.utc))
         with self.assertRaises(ValueError):
             parse_time("tomorrow")
+
+
+@contextlib.contextmanager
+def fake_clock():
+    """Make the CLI's waits instant; yields the sleeps it asked for."""
+    now = [1000.0]
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    with mock.patch("notamify_sdk.cli.app.time", mock.Mock(monotonic=lambda: now[0], sleep=sleep)):
+        yield sleeps
 
 
 def _free_port() -> int:

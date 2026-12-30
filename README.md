@@ -29,14 +29,14 @@ notamify auth login                                    # sign in with your Notam
 notamify auth login --api-key                          # or use an API key from https://notamify.com/api-manager
 notamify notams active EPWA EGLL --start now --hours 24
 notamify affected EPWA --effect CLOSED:RUNWAY
-notamify briefing flight create --origin EPWA@now/+2h --destination EGLL@+2h/+3h --aircraft B738 --wait
+notamify briefing flight create --origin EPWA@now/+2h --destination EGLL@+2h/+3h --aircraft B738
 notamify watcher listeners list
 notamify webhook listen --tunnel
 notamify commands                                      # every command, credit cost and exit code
 notamify skill install                                 # agent skill for Claude Code (--dir for others)
 ```
 
-Output is text on a terminal and JSON when piped. Errors are written to stderr, with stable exit codes. Commands that may spend more than one credit, or that change Watcher listeners, need `--yes`; `--dry-run` previews a request. See [cli/README.md](cli/README.md).
+Output is text on a terminal and JSON when piped. Errors are written to stderr, with stable exit codes. Commands that may spend more than one credit, or that change Watcher listeners, need `--yes`; `--dry-run` previews a request. `briefing flight create` waits for the finished briefing; `--no-wait` only submits it. See [cli/README.md](cli/README.md).
 
 The CLI code lives in this package (`notamify_sdk.cli`, also runnable as `python -m notamify_sdk.cli`); the `notamify` distribution in `cli/` only installs the command.
 
@@ -124,7 +124,7 @@ print(briefing.summary)
 ```
 
 ### Flight briefing
-A failed job is returned with `status == "failed"`, so a polling loop can stop on it.
+With both an origin and a destination, the briefing also covers NOTAMs along the way: on `filed_route`, or on the direct track without one. The en-route fields are all optional, and `prioritize_notam` takes them too.
 ```python
 import time
 
@@ -134,11 +134,21 @@ job = client.create_briefing({
         {"location": "EGLL", "type": "destination", "starts_at": "2026-11-09T10:30:00Z", "ends_at": "2026-11-09T13:00:00Z"},
     ],
     "aircraft_type": "B738",
+    "filed_route": "N0480F360 SOXER DCT OBOKA DCT LAM",
+    "corridor_nm": 20,
+    "departure_datetime": "2026-11-09T09:00:00Z",
+    "arrival_datetime": "2026-11-09T11:30:00Z",
 })
 while (status := client.get_briefing_status(job.uuid)).status.value in ("pending", "processing"):
-    time.sleep(3)
+    time.sleep(10)
 print(status.status.value, status.response.briefing.text if status.response else "")
 ```
+
+- `corridor_nm` is how far to look on each side of the track (1-100, default 10).
+- With both `departure_datetime` and `arrival_datetime`, NOTAMs are checked at the time the flight passes them.
+- `cruise_level_ft` is the cruise altitude in feet, for a route that does not state a level.
+- If the en-route part cannot be assessed, for example because of a mistake in the route, the briefing still completes and says so in its text.
+- A failed job is returned with `status == "failed"`, so a polling loop can stop on it.
 
 ### Watcher flow
 ```python

@@ -45,7 +45,7 @@ notamify notams active EPWA EGLL --start now --hours 24
 notamify affected EPWA --effect CLOSED:RUNWAY
 notamify notams get NOTAM_ID
 notamify briefing airport EPWA
-notamify briefing flight create --origin EPWA@now/+2h --destination EGLL@+2h/+3h --aircraft B738 --wait
+notamify briefing flight create --origin EPWA@now/+2h --destination EGLL@+2h/+3h --aircraft B738
 notamify watcher listeners list
 notamify webhook listen --tunnel
 notamify commands             # every command, its credit cost and the exit codes
@@ -54,6 +54,26 @@ notamify commands             # every command, its credit cost and the exit code
 On a terminal you get readable text. When the output is piped, as it is for agents, you get JSON; force either with `--json` or `--output text`.
 
 Commands that may spend more than one credit (`--all`, briefings, prioritize) or change Watcher listeners ask for confirmation. Without a terminal they exit with code 4 and print the exact command to rerun with `--yes`. `--dry-run` shows the request and its estimated cost without sending it.
+
+### Flight briefings
+
+`briefing flight create` waits for the finished briefing, which can take a few minutes. `--no-wait` submits it and returns the job UUID at once:
+
+```bash
+notamify briefing flight create --origin EPWA@now/+2h --destination EGLL@+2h/+3h --no-wait
+notamify briefing flight wait UUID    # free; also picks up a briefing you stopped waiting for
+```
+
+With both `--origin` and `--destination`, the briefing also covers NOTAMs along the way: on the direct track, or on your `--route`. `prioritize` takes the same options.
+
+```bash
+notamify briefing flight create --aircraft B738 \
+  --origin EPWA@2026-11-09T08:00Z/2026-11-09T10:00Z --destination EGLL@2026-11-09T10:30Z/2026-11-09T13:00Z \
+  --route "N0480F360 SOXER DCT OBOKA DCT LAM" --corridor 20 \
+  --departure-time 2026-11-09T09:00Z --arrival-time 2026-11-09T11:30Z
+```
+
+`--corridor` is how far to look on each side of the track, in NM. `--cruise-altitude` is in feet, for a route that does not state a level. With both times, NOTAMs are checked at the time the flight passes them. If your sign-in does not accept these options, the command says so before it charges anything.
 
 ## For AI agents
 

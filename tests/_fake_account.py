@@ -33,6 +33,8 @@ class FakeAccountServer:
         self.refresh_count = 0
         self.registrations = 0
         self.tools: dict[str, ToolHandler] = {}
+        self.tool_schemas: dict[str, dict[str, Any]] = {}
+        self.tool_listings = 0
         self.tool_calls: list[tuple[str, dict[str, Any]]] = []
         self.deny = False
         self.omit_iss = False
@@ -63,8 +65,12 @@ class FakeAccountServer:
     def stop(self) -> None:
         self.api.stop()
 
-    def tool(self, name: str, handler: ToolHandler | dict[str, Any]) -> None:
+    def tool(self, name: str, handler: ToolHandler | dict[str, Any], *, accepts: tuple[str, ...] | None = None) -> None:
+        """Serve a tool. With ``accepts``, its input schema allows only those arguments."""
         self.tools[name] = handler if callable(handler) else (lambda _args, value=handler: value)
+        self.tool_schemas[name] = {"type": "object"}
+        if accepts is not None:
+            self.tool_schemas[name] |= {"properties": {field: {} for field in accepts}, "additionalProperties": False}
 
     def expire_access_tokens(self) -> None:
         with self.lock:
@@ -196,7 +202,8 @@ class FakeAccountServer:
         if method == "initialize":
             return 200, {"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "Notamify"}}}, {}
         if method == "tools/list":
-            tools = [{"name": name, "inputSchema": {"type": "object"}} for name in self.tools]
+            self.tool_listings += 1
+            tools = [{"name": name, "inputSchema": self.tool_schemas[name]} for name in self.tools]
             return 200, {"jsonrpc": "2.0", "id": rid, "result": {"tools": tools}}, {}
         if method == "tools/call":
             name = message["params"]["name"]
