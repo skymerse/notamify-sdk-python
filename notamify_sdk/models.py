@@ -13,6 +13,9 @@ class NotamifyModel(BaseModel):
 
 PageNumber = Annotated[int, Field(ge=1)]
 QueryPerPage = Annotated[int, Field(ge=1, le=30)]
+FiledRoute = Annotated[str, Field(max_length=2000)]
+CruiseLevelFt = Annotated[int, Field(ge=1, le=60000)]
+CorridorNm = Annotated[float, Field(ge=1, le=100)]
 
 
 def _as_mapping(value: Any) -> dict[str, Any] | None:
@@ -446,12 +449,27 @@ class LocationWithType(NotamifyModel):
 
 
 class GenerateFlightBriefingRequest(NotamifyModel):
+    """A flight to brief, or to rate a NOTAM against.
+
+    When ``locations`` has both an origin and a destination, the API also assesses en-route
+    NOTAMs along ``filed_route``, or along the direct track without one. It checks them at the
+    time the flight passes only if ``departure_datetime`` and a later ``arrival_datetime`` are
+    both given.
+    """
+
     locations: list[LocationWithType]
     origin_runway: str | None = None
     destination_runway: str | None = None
     destination_procedure: str | None = None
     aircraft_type: str | None = None
     aircraft_details: AircraftDetails | None = None
+    filed_route: FiledRoute | None = None
+    # Planned cruise altitude in feet, for when filed_route does not state one.
+    cruise_level_ft: CruiseLevelFt | None = None
+    # Distance in NM to look either side of the track. The API default is 10.
+    corridor_nm: CorridorNm | None = None
+    departure_datetime: datetime | None = None
+    arrival_datetime: datetime | None = None
 
 
 class NotamPrioritisationRequest(GenerateFlightBriefingRequest):

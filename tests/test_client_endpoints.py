@@ -1,5 +1,6 @@
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -65,6 +66,35 @@ class EndpointTests(unittest.TestCase):
         result = self.client.generate_airport_briefing({"location": "EPWA", "type": "detailed"})
         self.assertEqual(result.notam_ids, ["A1234/26"])
         self.assertEqual(self.api.last("GET", "/notams/briefing/simple").query["type"], ["detailed"])
+
+    def test_flight_requests_send_the_route(self):
+        flight = {
+            "locations": [
+                {"location": "EPWA", "type": "origin", "starts_at": "2026-11-09T08:00:00Z", "ends_at": "2026-11-09T10:00:00Z"},
+                {"location": "EGLL", "type": "destination", "starts_at": "2026-11-09T10:30:00Z", "ends_at": "2026-11-09T13:00:00Z"},
+            ],
+            "filed_route": "N0480F360 SOXER DCT OBOKA DCT LAM",
+            "cruise_level_ft": 36000,
+            "corridor_nm": 25,
+            "departure_datetime": "2026-11-09T09:00:00Z",
+            "arrival_datetime": datetime(2026, 11, 9, 12, 30, tzinfo=timezone(timedelta(hours=1))),
+        }
+        self.api.route("POST", "/notams/briefing", (201, {"uuid": "job-1", "status": "pending", "status_url": "/x"}))
+        self.api.route("POST", "/notams/prioritisation", (200, {"notams": [], "total_count": 0, "page": 1, "per_page": 10}))
+        self.client.create_briefing(flight)
+        self.client.prioritize_notam({**flight, "notam_id": "n1"})
+        for path in ("/notams/briefing", "/notams/prioritisation"):
+            with self.subTest(path=path):
+                body = self.api.last("POST", path).body
+                self.assertEqual(body["filed_route"], "N0480F360 SOXER DCT OBOKA DCT LAM")
+                self.assertEqual((body["cruise_level_ft"], body["corridor_nm"]), (36000, 25))
+                self.assertEqual(body["departure_datetime"], "2026-11-09T09:00:00Z")
+                self.assertEqual(body["arrival_datetime"], "2026-11-09T12:30:00+01:00")
+
+    def test_flight_requests_without_a_route_are_unchanged(self):
+        self.api.route("POST", "/notams/briefing", (201, {"uuid": "job-1"}))
+        self.client.create_briefing({"locations": [{"location": "EPWA", "starts_at": "2026-11-09T08:00:00Z", "ends_at": "2026-11-09T10:00:00Z"}]})
+        self.assertEqual(set(self.api.last("POST", "/notams/briefing").body), {"locations"})
 
     def test_failed_briefing_is_returned_not_raised(self):
         job = "22222222-2222-2222-2222-222222222222"
