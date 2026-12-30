@@ -245,11 +245,18 @@ def _add_interpretation_filters(group: Any) -> None:
     )
     group.add_argument("--subcategory", action="append", metavar="SUBCATEGORY", help="interpretation subcategory")
     group.add_argument(
-        "--affected",
+        "--effect",
+        dest="affected",
         action="append",
         metavar="EFFECT[:TYPE]",
         help="affected element filter, e.g. CLOSED:RUNWAY, CLOSED, :TAXIWAY (applied after paging)",
     )
+    _add_affected_alias(group)
+
+
+def _add_affected_alias(group: Any) -> None:
+    """Keep --affected, the earlier name of --effect, working without listing it in help."""
+    group.add_argument("--affected", dest="affected", action="append", help=argparse.SUPPRESS)
 
 
 def _add_paging(parser: argparse.ArgumentParser) -> None:
@@ -321,7 +328,8 @@ def _add_listener_fields(parser: argparse.ArgumentParser) -> None:
     filters.add_argument("--qcode", action="append", type=str.upper, metavar="QCODE", help="Q-code")
     filters.add_argument("--notam-type", action="append", type=str.upper, metavar="TYPE", help="NOTAM type: N, R, C")
     filters.add_argument("--airport-type", action="append", metavar="TYPE", help="airport type, e.g. large_airport")
-    filters.add_argument("--affected", action="append", metavar="EFFECT[:TYPE]", help="affected element filter")
+    filters.add_argument("--effect", dest="affected", action="append", metavar="EFFECT[:TYPE]", help="affected element filter")
+    _add_affected_alias(filters)
     filters.add_argument(
         "--filters-json",
         metavar="JSON",
@@ -405,7 +413,7 @@ def build_parser() -> Parser:
                 confirmation="--all",
                 examples=[
                     f"{PROG} notams {name} EPWA",
-                    f"{PROG} notams {name} KJFK KLAX --start now --hours 24 --affected CLOSED:RUNWAY",
+                    f"{PROG} notams {name} KJFK KLAX --start now --hours 24 --effect CLOSED:RUNWAY",
                     f"{PROG} notams {name} EGLL --all --yes --json --fields id,notam_number,interpretation.excerpt",
                 ],
             ),
@@ -494,7 +502,7 @@ def build_parser() -> Parser:
             "Affected runways, taxiways, navaids, airspace and procedures from active NOTAMs",
             credits="1 per page",
             confirmation="--all",
-            examples=[f"{PROG} affected EPWA", f"{PROG} affected EGLL --affected CLOSED --all --yes"],
+            examples=[f"{PROG} affected EPWA", f"{PROG} affected EGLL --effect CLOSED --all --yes"],
         ),
     )
     p.add_argument("locations", nargs="+", metavar="LOCATION", help="ICAO or domestic codes, up to 5")
@@ -602,7 +610,7 @@ def build_parser() -> Parser:
             confirmation="always",
             examples=[
                 f"{PROG} watcher listeners create --name dev --mode sandbox --webhook-url https://example.com/hook --yes",
-                f"{PROG} watcher listeners create --name ops --icao EPWA --icao EPKK --affected CLOSED:RUNWAY --email ops@example.com --yes",
+                f"{PROG} watcher listeners create --name ops --icao EPWA --icao EPKK --effect CLOSED:RUNWAY --email ops@example.com --yes",
             ],
         ),
     )
@@ -913,7 +921,7 @@ def _affected(values: Iterable[str] | None) -> list[dict[str, str]] | None:
         effect, _, element_type = value.partition(":")
         entry = {k: v.strip().upper() for k, v in (("effect", effect), ("type", element_type)) if v.strip()}
         if not entry:
-            raise CLIError("invalid_arguments", f"invalid --affected {value!r}; use EFFECT[:TYPE]", EXIT_USAGE)
+            raise CLIError("invalid_arguments", f"invalid --effect {value!r}; use EFFECT[:TYPE]", EXIT_USAGE)
         filters.append(entry)
     return filters
 

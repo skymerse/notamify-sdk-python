@@ -78,7 +78,7 @@ class AccountCommandTests(AccountCLITestCase):
             return {**body, "notams": [summarized(n) for n in body["notams"]], "mcp_billing": BILLING, "source": "Notamify"}
 
         self.account.tool("search_active_notams", search)
-        code, data, err = self.run_json("notams", "active", "epwa", "--start", "2026-11-09T10:00:00Z", "--hours", "6", "--affected", "CLOSED:RUNWAY")
+        code, data, err = self.run_json("notams", "active", "epwa", "--start", "2026-11-09T10:00:00Z", "--hours", "6", "--effect", "CLOSED:RUNWAY")
         self.assertEqual(code, 0, err)
         name, args = self.account.tool_calls[-1]
         self.assertEqual(name, "search_active_notams")
