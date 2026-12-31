@@ -63,11 +63,22 @@ jobs:
             dist/notamify-*
           if-no-files-found: error
 
+  # The suite that ci.yml runs, on the files that will be published.
+  e2e:
+    needs: build
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+    with:
+      distributions: release-dists
+
   # Each package publishes from its own job and GitHub environment. PyPI trusted
   # publishing scopes a job's token to the publisher matching its claims; with
   # identical claims the existing notamify-sdk publisher would win for both.
   publish-sdk:
-    needs: build
+    needs:
+      - build
+      - e2e
     runs-on: ubuntu-latest
     permissions:
       id-token: write
