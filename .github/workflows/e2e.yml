@@ -86,7 +86,7 @@ jobs:
         env:
           E2E_PYTHON: ${{ matrix.python-version }}
       - name: Nothing skipped, nothing flaky
-        run: node gate.mjs report ".e2e/python-$PYTHON_VERSION/report.json" --min 97
+        run: node gate.mjs report ".e2e/python-$PYTHON_VERSION/report.json" --min 98
         env:
           PYTHON_VERSION: ${{ matrix.python-version }}
       - name: Upload report

@@ -48,6 +48,42 @@ test.describe('notamify briefing flight create', () => {
     expect(states).toEqual([]);
   });
 
+  test('orders the briefing for every alternate and FIR, and for the runways and the procedure', async ({ api, notamify }) => {
+    api.on('POST /api/notams/briefing', accepted);
+    const window = (from: string, to: string) => ({ starts_at: `2026-11-09T${from}:00Z`, ends_at: `2026-11-09T${to}:00Z`, always_include_est: true });
+
+    const run = await notamify([
+      ...CREATE,
+      '--alternate', 'EGKK@2026-11-09T11:00Z/2026-11-09T14:00Z',
+      '--alternate', 'EGSS@2026-11-09T11:30Z/2026-11-09T14:30Z',
+      '--fir', 'EDWW@2026-11-09T08:30Z/2026-11-09T10:15Z',
+      '--fir', 'EGTT@2026-11-09T09:30Z/2026-11-09T13:15Z',
+      '--origin-runway', 'RWY11',
+      '--destination-runway', 'RWY27L',
+      '--destination-procedure', 'ILS27L',
+      '--yes', '--no-wait',
+    ]);
+
+    expect({ code: run.code, stderr: run.stderr }).toEqual({ code: 0, stderr: '' });
+    expect(api.requests('POST /api/notams/briefing').map(({ body }) => body)).toEqual([
+      {
+        locations: [
+          { location: 'EPWA', type: 'origin', ...window('08:00', '10:00') },
+          { location: 'EGLL', type: 'destination', ...window('10:30', '13:00') },
+          { location: 'EGKK', type: 'alternate', ...window('11:00', '14:00') },
+          { location: 'EGSS', type: 'alternate', ...window('11:30', '14:30') },
+          { location: 'EDWW', type: 'fir', ...window('08:30', '10:15') },
+          { location: 'EGTT', type: 'fir', ...window('09:30', '13:15') },
+        ],
+        aircraft_type: 'B738',
+        origin_runway: 'RWY11',
+        destination_runway: 'RWY27L',
+        destination_procedure: 'ILS27L',
+        filed_route: 'N0480F360 SOXER DCT OBOKA DCT LAM',
+      },
+    ]);
+  });
+
   test('reports a failed briefing as failed', async ({ api, notamify }) => {
     api.on('POST /api/notams/briefing', accepted);
     // The API answers 500 for a failed job, with the job as the body.

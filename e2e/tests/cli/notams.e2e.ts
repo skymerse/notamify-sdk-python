@@ -159,18 +159,26 @@ test.describe('notamify notams expired', () => {
 });
 
 test.describe('notamify affected', () => {
-  test('shows everything a NOTAM closes, where and until when', async ({ api, notamify }) => {
-    api.on('GET /api/notams', page(notam('n-1', affecting(RWY_11, RWY_15))));
+  test('shows everything a NOTAM affects, of every type, where and until when', async ({ api, notamify }) => {
+    const others = [
+      { type: 'TAXIWAY', identifier: 'A', effect: 'CLOSED' },
+      { type: 'NAVAID', subtype: 'ILS', identifier: 'ILS RWY 33', effect: 'UNSERVICEABLE' },
+      { type: 'AIRSPACE', identifier: 'EPR12', effect: 'RESTRICTED' },
+    ];
+    api.on('GET /api/notams', page(notam('n-1', affecting(RWY_11, RWY_15, ...others))));
 
     const text = await notamify(['affected', 'EPWA', '--output', 'text']);
     const json = await notamify(['affected', 'EPWA']);
 
     expect(text.stdout).toBe(
       [
-        'LOCATION  TYPE    IDENTIFIER  EFFECT  NOTAM     VALID',
-        'EPWA      RUNWAY  11/29       CLOSED  A1234/26  2026-11-08 10:00Z → 2026-11-09 10:00Z',
-        'EPWA      RUNWAY  15/33       CLOSED  A1234/26  2026-11-08 10:00Z → 2026-11-09 10:00Z',
-        '2 affected elements in 1 of 1 NOTAMs; ~1 credit(s).',
+        'LOCATION  TYPE      IDENTIFIER  EFFECT         NOTAM     VALID',
+        'EPWA      RUNWAY    11/29       CLOSED         A1234/26  2026-11-08 10:00Z → 2026-11-09 10:00Z',
+        'EPWA      RUNWAY    15/33       CLOSED         A1234/26  2026-11-08 10:00Z → 2026-11-09 10:00Z',
+        'EPWA      TAXIWAY   A           CLOSED         A1234/26  2026-11-08 10:00Z → 2026-11-09 10:00Z',
+        'EPWA      NAVAID    ILS RWY 33  UNSERVICEABLE  A1234/26  2026-11-08 10:00Z → 2026-11-09 10:00Z',
+        'EPWA      AIRSPACE  EPR12       RESTRICTED     A1234/26  2026-11-08 10:00Z → 2026-11-09 10:00Z',
+        '5 affected elements in 1 of 1 NOTAMs; ~1 credit(s).',
         '',
       ].join('\n'),
     );
@@ -183,7 +191,7 @@ test.describe('notamify affected', () => {
       is_estimated: false,
       schedule: 'Daily 20:00-04:00 UTC',
     };
-    expect(JSON.parse(json.stdout).elements).toEqual([{ ...source, ...RWY_11 }, { ...source, ...RWY_15 }]);
+    expect(JSON.parse(json.stdout).elements).toEqual([RWY_11, RWY_15, ...others].map((element) => ({ ...source, ...element })));
   });
 
   test('says in JSON that an end is estimated, and whom a restriction applies to', async ({ api, notamify }) => {
