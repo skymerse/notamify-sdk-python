@@ -5,6 +5,11 @@ import { test } from './fixtures.ts';
 
 const MANY = Array.from({ length: 45 }, (_, index) => notam(`n-${index}`));
 
+/** The interpretation of a NOTAM that affects these elements. */
+const affecting = (...affected_elements: object[]) => ({ interpretation: { ...(notam('n').interpretation as object), affected_elements } });
+const RWY_11 = { type: 'RUNWAY', identifier: '11/29', effect: 'CLOSED', details: 'Daily 20:00-04:00' };
+const RWY_15 = { type: 'RUNWAY', identifier: '15/33', effect: 'CLOSED', details: 'Except for taxiing' };
+
 test.describe('notamify notams active', () => {
   test('gives one page and says that there is more', async ({ api, notamify }) => {
     api.on('GET /api/notams', paged(MANY));
@@ -36,8 +41,8 @@ test.describe('notamify notams active', () => {
       page(
         notam('n-firm'),
         notam('n-estimated', { notam_number: 'A1235/26', is_estimated: true }),
-        // A permanent NOTAM has an end in the API too, far in the future.
-        notam('n-permanent', { notam_number: 'A1236/26', ends_at: '2222-02-02T02:02:00Z', is_permanent: true }),
+        // A permanent NOTAM has an end in the API too, far in the future. This one is for a whole FIR.
+        notam('n-permanent', { notam_number: 'A1236/26', location: 'EPWW', icao_code: null, ends_at: '2222-02-02T02:02:00Z', is_permanent: true }),
       ),
     );
 
@@ -52,7 +57,7 @@ test.describe('notamify notams active', () => {
         'A1235/26  EPWA  2026-11-08 10:00Z → 2026-11-09 10:00Z EST  [AERODROME/RUNWAY]',
         '  RWY 11/29 closed',
         '  id n-estimated',
-        'A1236/26  EPWA  2026-11-08 10:00Z → 2222-02-02 02:02Z PERM  [AERODROME/RUNWAY]',
+        'A1236/26  EPWW  2026-11-08 10:00Z → 2222-02-02 02:02Z PERM  [AERODROME/RUNWAY]',
         '  RWY 11/29 closed',
         '  id n-permanent',
         '',
@@ -65,6 +70,23 @@ test.describe('notamify notams active', () => {
       { id: 'n-estimated', is_estimated: true, is_permanent: false },
       { id: 'n-permanent', is_estimated: false, is_permanent: true },
     ]);
+  });
+
+  test('shows the text of a NOTAM that nobody has interpreted yet', async ({ api, notamify }) => {
+    api.on('GET /api/notams', page(notam('n-1', { message: 'RWY 11/29 CLSD\nDUE WIP', interpretation: null })));
+
+    const run = await notamify(['notams', 'active', 'EPWA', '--output', 'text']);
+
+    expect(run.stdout).toBe(
+      [
+        'A1234/26  EPWA  2026-11-08 10:00Z → 2026-11-09 10:00Z',
+        '  RWY 11/29 CLSD DUE WIP',
+        '  id n-1',
+        '',
+        '1 of 1 NOTAMs shown; 1 page(s), ~1 credit(s).',
+        '',
+      ].join('\n'),
+    );
   });
 
   test('asks before it spends credits on every page', async ({ api, notamify }) => {
@@ -126,9 +148,19 @@ test.describe('notamify notams active', () => {
   }
 });
 
+test.describe('notamify notams expired', () => {
+  test('says when a NOTAM ended, which can be before its planned end', async ({ api, notamify }) => {
+    api.on('GET /api/notams/recently-expired', page(notam('n-1', { expired_at: '2026-11-08T18:30:00Z' })));
+
+    const run = await notamify(['notams', 'expired', 'EPWA', '--output', 'text']);
+
+    expect(run.stdout.split('\n')[0]).toBe('A1234/26  EPWA  2026-11-08 10:00Z → 2026-11-09 10:00Z  [AERODROME/RUNWAY]  expired 2026-11-08 18:30Z');
+  });
+});
+
 test.describe('notamify affected', () => {
-  test('shows what is closed, where and until when', async ({ api, notamify }) => {
-    api.on('GET /api/notams', page(notam('n-1')));
+  test('shows everything a NOTAM closes, where and until when', async ({ api, notamify }) => {
+    api.on('GET /api/notams', page(notam('n-1', affecting(RWY_11, RWY_15))));
 
     const text = await notamify(['affected', 'EPWA', '--output', 'text']);
     const json = await notamify(['affected', 'EPWA']);
@@ -137,24 +169,39 @@ test.describe('notamify affected', () => {
       [
         'LOCATION  TYPE    IDENTIFIER  EFFECT  NOTAM     VALID',
         'EPWA      RUNWAY  11/29       CLOSED  A1234/26  2026-11-08 10:00Z → 2026-11-09 10:00Z',
-        '1 affected elements in 1 of 1 NOTAMs; ~1 credit(s).',
+        'EPWA      RUNWAY  15/33       CLOSED  A1234/26  2026-11-08 10:00Z → 2026-11-09 10:00Z',
+        '2 affected elements in 1 of 1 NOTAMs; ~1 credit(s).',
         '',
       ].join('\n'),
     );
-    expect(JSON.parse(json.stdout).elements).toEqual([
-      {
-        location: 'EPWA',
-        type: 'RUNWAY',
-        identifier: '11/29',
-        effect: 'CLOSED',
-        details: 'Daily 20:00-04:00',
-        notam_id: 'n-1',
-        notam_number: 'A1234/26',
-        starts_at: '2026-11-08T10:00:00Z',
-        ends_at: '2026-11-09T10:00:00Z',
-        is_estimated: false,
-        schedule: 'Daily 20:00-04:00 UTC',
-      },
+    const source = {
+      location: 'EPWA',
+      notam_id: 'n-1',
+      notam_number: 'A1234/26',
+      starts_at: '2026-11-08T10:00:00Z',
+      ends_at: '2026-11-09T10:00:00Z',
+      is_estimated: false,
+      schedule: 'Daily 20:00-04:00 UTC',
+    };
+    expect(JSON.parse(json.stdout).elements).toEqual([{ ...source, ...RWY_11 }, { ...source, ...RWY_15 }]);
+  });
+
+  test('says in JSON that an end is estimated, and whom a restriction applies to', async ({ api, notamify }) => {
+    const semantics = {
+      scope: [],
+      conditions: [{ dimension: 'operation_phase', operator: 'IN', value: ['TAKEOFF'], unit: null, details: null }],
+      exceptions: [{ dimension: 'aircraft_type', operator: 'IN', value: ['HELICOPTER'], unit: null, details: null }],
+      changes: [],
+      references: [],
+    };
+    const restricted = { type: 'RUNWAY', subtype: 'DEPARTURE_RUNWAY', identifier: '15/33', effect: 'RESTRICTED', semantics };
+    api.on('GET /api/notams', page(notam('n-firm'), notam('n-estimated', { is_estimated: true, ...affecting(restricted) })));
+
+    const run = await notamify(['affected', 'EPWA', '--fields', 'notam_id,is_estimated,type,subtype,identifier,effect,semantics']);
+
+    expect(JSON.parse(run.stdout).elements).toEqual([
+      { notam_id: 'n-firm', is_estimated: false, type: 'RUNWAY', identifier: '11/29', effect: 'CLOSED' },
+      { notam_id: 'n-estimated', is_estimated: true, ...restricted },
     ]);
   });
 
@@ -173,7 +220,8 @@ test.describe('notamify affected', () => {
 
 test.describe('notamify notams get', () => {
   test('shows the whole NOTAM, with the mark of its estimated end', async ({ api, notamify }) => {
-    api.on('GET /api/notams/n-1', { json: notam('n-1', { is_estimated: true }) });
+    const icao_message = '(A1234/26 NOTAMN\nQ) EPWW/QMRLC/IV/NBO/A/000/999/5210N02058E005\nA) EPWA B) 2611081000 C) 2611091000 EST\nE) RWY 11/29 AND RWY 15/33 CLSD)';
+    api.on('GET /api/notams/n-1', { json: notam('n-1', { is_estimated: true, icao_message, ...affecting(RWY_11, RWY_15) }) });
 
     const run = await notamify(['notams', 'get', 'n-1', '--output', 'text']);
 
@@ -183,30 +231,51 @@ test.describe('notamify notams get', () => {
         '  RWY 11/29 closed',
         '  id n-1',
         '',
-        'RWY 11/29 CLSD',
+        icao_message,
         '',
         'Interpretation (informational):',
         '  Runway 11/29 is closed.',
         '  • CLOSED RUNWAY 11/29 — Daily 20:00-04:00',
+        '  • CLOSED RUNWAY 15/33 — Except for taxiing',
         '  Schedule: Daily 20:00-04:00 UTC',
         '',
       ].join('\n'),
     );
   });
+
+  test('shows its message when it has no ICAO text and no interpretation', async ({ api, notamify }) => {
+    api.on('GET /api/notams/n-1', { json: notam('n-1', { message: 'RWY 11/29 CLSD\nDUE WIP', interpretation: null }) });
+
+    const run = await notamify(['notams', 'get', 'n-1', '--output', 'text']);
+
+    expect(run.stdout).toBe(
+      ['A1234/26  EPWA  2026-11-08 10:00Z → 2026-11-09 10:00Z', '  RWY 11/29 CLSD DUE WIP', '  id n-1', '', 'RWY 11/29 CLSD', 'DUE WIP', ''].join('\n'),
+    );
+  });
 });
 
 test.describe('notamify prioritize', () => {
-  test('puts the priority in front of the NOTAM', async ({ api, notamify }) => {
-    const rated = { priority: 'HIGH', explanation: 'The departure runway is closed.', considerations: ['Closed for the whole departure window'] };
-    api.on('POST /api/notams/prioritisation', { json: { notams: [{ notam: notam('n-1'), ...rated }], total_count: 1, page: 1, per_page: 30 } });
+  test('puts the priority in front of every rated NOTAM', async ({ api, notamify }) => {
+    const low = { priority: 'LOW', explanation: 'The taxiway is not on the way.', considerations: [] };
+    const high = { priority: 'HIGH', explanation: 'The departure runway is closed.', considerations: ['Closed for the whole departure window'] };
+    api.on('POST /api/notams/prioritisation', page({ notam: notam('n-1'), ...low }, { notam: notam('n-2', { notam_number: 'A1235/26' }), ...high }));
 
     const command = ['prioritize', 'n-1', '--origin', 'EPWA@2026-11-09T08:00Z/2026-11-09T10:00Z', '--yes'];
     const text = await notamify([...command, '--output', 'text']);
     const json = await notamify(command);
 
     expect(text.stdout).toBe(
-      ['HIGH  A1234/26  EPWA', '  The departure runway is closed.', '  • Closed for the whole departure window', '', DISCLAIMER, ''].join('\n'),
+      [
+        'LOW  A1234/26  EPWA',
+        '  The taxiway is not on the way.',
+        'HIGH  A1235/26  EPWA',
+        '  The departure runway is closed.',
+        '  • Closed for the whole departure window',
+        '',
+        DISCLAIMER,
+        '',
+      ].join('\n'),
     );
-    expect(JSON.parse(json.stdout).result.notams).toMatchObject([{ notam: { id: 'n-1' }, ...rated }]);
+    expect(JSON.parse(json.stdout).result.notams).toMatchObject([{ notam: { id: 'n-1' }, ...low }, { notam: { id: 'n-2' }, ...high }]);
   });
 });
