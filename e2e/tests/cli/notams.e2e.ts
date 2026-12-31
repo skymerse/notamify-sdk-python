@@ -1,6 +1,6 @@
 import { expect } from 'e2e';
 import type { Reply } from '../../support/fake-api.ts';
-import { notam, page, paged } from '../../support/notams.ts';
+import { DISCLAIMER, notam, page, paged } from '../../support/notams.ts';
 import { test } from './fixtures.ts';
 
 const MANY = Array.from({ length: 45 }, (_, index) => notam(`n-${index}`));
@@ -28,6 +28,43 @@ test.describe('notamify notams active', () => {
 
     expect(first.stdout.trimEnd().split('\n').at(-1)).toBe('30 of 45 NOTAMs shown; 1 page(s), ~1 credit(s). More: --page 2 or --all.');
     expect(last.stdout.trimEnd().split('\n').at(-1)).toBe('15 of 45 NOTAMs shown; 1 page(s), ~1 credit(s).');
+  });
+
+  test('marks an estimated end and a permanent NOTAM', async ({ api, notamify }) => {
+    api.on(
+      'GET /api/notams',
+      page(
+        notam('n-firm'),
+        notam('n-estimated', { notam_number: 'A1235/26', is_estimated: true }),
+        // A permanent NOTAM has an end in the API too, far in the future.
+        notam('n-permanent', { notam_number: 'A1236/26', ends_at: '2222-02-02T02:02:00Z', is_permanent: true }),
+      ),
+    );
+
+    const text = await notamify(['notams', 'active', 'EPWA', '--output', 'text']);
+    const json = await notamify(['notams', 'active', 'EPWA', '--fields', 'id,is_estimated,is_permanent']);
+
+    expect(text.stdout).toBe(
+      [
+        'A1234/26  EPWA  2026-11-08 10:00Z → 2026-11-09 10:00Z  [AERODROME/RUNWAY]',
+        '  RWY 11/29 closed',
+        '  id n-firm',
+        'A1235/26  EPWA  2026-11-08 10:00Z → 2026-11-09 10:00Z EST  [AERODROME/RUNWAY]',
+        '  RWY 11/29 closed',
+        '  id n-estimated',
+        'A1236/26  EPWA  2026-11-08 10:00Z → 2222-02-02 02:02Z PERM  [AERODROME/RUNWAY]',
+        '  RWY 11/29 closed',
+        '  id n-permanent',
+        '',
+        '3 of 3 NOTAMs shown; 1 page(s), ~1 credit(s).',
+        '',
+      ].join('\n'),
+    );
+    expect(JSON.parse(json.stdout).notams).toEqual([
+      { id: 'n-firm', is_estimated: false, is_permanent: false },
+      { id: 'n-estimated', is_estimated: true, is_permanent: false },
+      { id: 'n-permanent', is_estimated: false, is_permanent: true },
+    ]);
   });
 
   test('asks before it spends credits on every page', async ({ api, notamify }) => {
@@ -131,5 +168,45 @@ test.describe('notamify affected', () => {
       '30 affected elements in 30 of 45 NOTAMs; ~1 credit(s). Incomplete: more NOTAMs on --page 2, or use --all.',
     );
     expect(JSON.parse(json.stdout)).toMatchObject({ notams_scanned: 30, total_count: 45, complete: false, next_page: 2 });
+  });
+});
+
+test.describe('notamify notams get', () => {
+  test('shows the whole NOTAM, with the mark of its estimated end', async ({ api, notamify }) => {
+    api.on('GET /api/notams/n-1', { json: notam('n-1', { is_estimated: true }) });
+
+    const run = await notamify(['notams', 'get', 'n-1', '--output', 'text']);
+
+    expect(run.stdout).toBe(
+      [
+        'A1234/26  EPWA  2026-11-08 10:00Z → 2026-11-09 10:00Z EST  [AERODROME/RUNWAY]',
+        '  RWY 11/29 closed',
+        '  id n-1',
+        '',
+        'RWY 11/29 CLSD',
+        '',
+        'Interpretation (informational):',
+        '  Runway 11/29 is closed.',
+        '  • CLOSED RUNWAY 11/29 — Daily 20:00-04:00',
+        '  Schedule: Daily 20:00-04:00 UTC',
+        '',
+      ].join('\n'),
+    );
+  });
+});
+
+test.describe('notamify prioritize', () => {
+  test('puts the priority in front of the NOTAM', async ({ api, notamify }) => {
+    const rated = { priority: 'HIGH', explanation: 'The departure runway is closed.', considerations: ['Closed for the whole departure window'] };
+    api.on('POST /api/notams/prioritisation', { json: { notams: [{ notam: notam('n-1'), ...rated }], total_count: 1, page: 1, per_page: 30 } });
+
+    const command = ['prioritize', 'n-1', '--origin', 'EPWA@2026-11-09T08:00Z/2026-11-09T10:00Z', '--yes'];
+    const text = await notamify([...command, '--output', 'text']);
+    const json = await notamify(command);
+
+    expect(text.stdout).toBe(
+      ['HIGH  A1234/26  EPWA', '  The departure runway is closed.', '  • Closed for the whole departure window', '', DISCLAIMER, ''].join('\n'),
+    );
+    expect(JSON.parse(json.stdout).result.notams).toMatchObject([{ notam: { id: 'n-1' }, ...rated }]);
   });
 });

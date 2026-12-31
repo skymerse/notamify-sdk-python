@@ -1,5 +1,6 @@
 import { expect } from 'e2e';
 import type { Reply } from '../../support/fake-api.ts';
+import { DISCLAIMER } from '../../support/notams.ts';
 import { test } from './fixtures.ts';
 
 const JOB = '22222222-2222-2222-2222-222222222222';
@@ -71,5 +72,40 @@ test.describe('notamify briefing flight create', () => {
       remediation: `Retry later. The job exists; do not create it again. Check it with \`notamify briefing flight wait ${JOB}\`.`,
     });
     expect(api.requests('POST /api/notams/briefing')).toHaveLength(1);
+  });
+});
+
+test.describe('a finished flight briefing', () => {
+  test('gives every critical restriction under its airport', async ({ api, notamify }) => {
+    const restrictions = [
+      { location_code: 'EPWA', location_role: 'origin', items: ['RWY 11/29 closed until 2026-11-09 10:00Z', 'ILS RWY 33 unserviceable'] },
+      { location_code: 'EGLL', location_role: 'destination', items: ['RWY 09L/27R closed 11:00Z-12:00Z'] },
+    ];
+    api.on(`GET /api/notams/briefing/${JOB}`, {
+      json: job('completed', { locations: [], briefing: { text: 'Expect delays at both airports.', critical_operational_restrictions: restrictions } }),
+    });
+
+    const waited = await notamify(['briefing', 'flight', 'wait', JOB, '--output', 'text']);
+    const status = await notamify(['briefing', 'flight', 'status', JOB, '--output', 'text']);
+    const json = await notamify(['briefing', 'flight', 'wait', JOB]);
+
+    const text = [
+      `Briefing ${JOB}: completed (updated 2026-11-08 10:01Z)`,
+      '',
+      'Expect delays at both airports.',
+      '',
+      'Critical restrictions — EPWA (origin):',
+      '  • RWY 11/29 closed until 2026-11-09 10:00Z',
+      '  • ILS RWY 33 unserviceable',
+      '',
+      'Critical restrictions — EGLL (destination):',
+      '  • RWY 09L/27R closed 11:00Z-12:00Z',
+      '',
+      DISCLAIMER,
+      '',
+    ].join('\n');
+    expect(waited.stdout).toBe(text);
+    expect(status.stdout).toBe(text);
+    expect(JSON.parse(json.stdout).job.response.briefing.critical_operational_restrictions).toEqual(restrictions);
   });
 });
