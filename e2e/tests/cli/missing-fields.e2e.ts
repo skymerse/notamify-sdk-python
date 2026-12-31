@@ -1,0 +1,92 @@
+import { expect } from 'e2e';
+import { notam } from '../../support/notams.ts';
+import { test } from './fixtures.ts';
+
+const JOB = '22222222-2222-2222-2222-222222222222';
+const ORIGIN = ['--origin', 'EPWA@2026-11-09T08:00Z/2026-11-09T10:00Z'];
+const PAGE = { page: 1, per_page: 30 };
+const INTERPRETATION = notam('n-1').interpretation as object;
+const completed = (response: unknown) => ({ uuid: JOB, status: 'completed', created_at: '2026-11-08T10:00:00Z', updated_at: '2026-11-08T10:01:00Z', response });
+
+/** The fields named in "unexpected response from Notamify: total_count: Field required; page: Field required". */
+const fieldsIn = (message?: string) => message?.split('unexpected response from Notamify: ')[1]?.split('; ').map((problem) => problem.split(':')[0]);
+
+// Each answer is whole but for the missing fields, and without the error it would look like a finished
+// result: a list with nothing more to read, an empty list, a blank briefing, an estimated end shown as firm.
+const answers: { name: string; args: string[]; route: string; json: unknown; missing: string[] }[] = [
+  {
+    name: 'a NOTAM list without its count',
+    args: ['notams', 'active', 'EPWA'],
+    route: 'GET /api/notams',
+    json: { notams: Array.from({ length: 30 }, (_, index) => notam(`n-${index}`)), ...PAGE },
+    missing: ['total_count'],
+  },
+  {
+    name: 'a NOTAM without its validity',
+    args: ['notams', 'active', 'EPWA'],
+    route: 'GET /api/notams',
+    json: { notams: [notam('n-1', { starts_at: undefined, ends_at: undefined, is_estimated: undefined, is_permanent: undefined })], total_count: 1, ...PAGE },
+    missing: ['notams.0.starts_at', 'notams.0.ends_at', 'notams.0.is_estimated', 'notams.0.is_permanent'],
+  },
+  {
+    name: 'an affected element without its type, identifier and effect',
+    args: ['affected', 'EPWA'],
+    route: 'GET /api/notams',
+    json: { notams: [notam('n-1', { interpretation: { ...INTERPRETATION, affected_elements: [{ details: 'Daily 20:00-04:00' }] } })], total_count: 1, ...PAGE },
+    missing: ['type', 'identifier', 'effect'].map((field) => `notams.0.interpretation.affected_elements.0.${field}`),
+  },
+  {
+    name: 'a count of expired NOTAMs without the list',
+    args: ['notams', 'expired', 'EPWA'],
+    route: 'GET /api/notams/recently-expired',
+    json: { total_count: 45, ...PAGE },
+    missing: ['notams'],
+  },
+  {
+    name: 'an airport briefing without its summary',
+    args: ['briefing', 'airport', 'EPWA', '--yes'],
+    route: 'GET /api/notams/briefing/simple',
+    json: { location: 'EPWA', notam_ids: ['n-1'] },
+    missing: ['summary'],
+  },
+  {
+    name: 'a completed flight without its briefing',
+    args: ['briefing', 'flight', 'wait', JOB],
+    route: `GET /api/notams/briefing/${JOB}`,
+    json: completed({ locations: [] }),
+    missing: ['response.briefing'],
+  },
+  {
+    name: 'a flight briefing without its text',
+    args: ['briefing', 'flight', 'wait', JOB],
+    route: `GET /api/notams/briefing/${JOB}`,
+    json: completed({ locations: [], briefing: { critical_operational_restrictions: [] } }),
+    missing: ['response.briefing.text'],
+  },
+  {
+    name: 'a rating without its NOTAM',
+    args: ['prioritize', 'n-1', ...ORIGIN, '--yes'],
+    route: 'POST /api/notams/prioritisation',
+    json: { total_count: 1, ...PAGE },
+    missing: ['notams'],
+  },
+  {
+    name: 'a rated NOTAM without its priority',
+    args: ['prioritize', 'n-1', ...ORIGIN, '--yes'],
+    route: 'POST /api/notams/prioritisation',
+    json: { notams: [{ notam: notam('n-1'), explanation: 'Affects the departure runway' }], total_count: 1, ...PAGE },
+    missing: ['notams.0.priority'],
+  },
+];
+
+test.describe('an answer that lacks what was asked for', () => {
+  test.for(answers)('is an error, never a finished result: $name', async ({ args, route, json, missing }, { api, notamify }) => {
+    api.on(route, { json });
+
+    const [asJson, asText] = await Promise.all(['json', 'text'].map((mode) => notamify([...args, '--output', mode])));
+
+    const error = JSON.parse(asJson?.stderr ?? '').error;
+    expect({ code: asJson?.code, stdout: asJson?.stdout, error: error.code, fields: fieldsIn(error.message) }).toEqual({ code: 1, stdout: '', error: 'invalid_response', fields: missing });
+    expect({ code: asText?.code, stdout: asText?.stdout, fields: fieldsIn(asText?.stderr.split('\n')[0]) }).toEqual({ code: 1, stdout: '', fields: missing });
+  });
+});

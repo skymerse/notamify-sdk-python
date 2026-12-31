@@ -49,12 +49,15 @@ test.describe('notamify notams active', () => {
       return { json: { notams: number === 2 ? [] : [notam(`n-${number}`)], total_count: 75, page: number, per_page: 30 } };
     });
 
-    const run = await notamify(['notams', 'active', 'EGLL', '--category', 'aerodrome', '--all', '--yes']);
+    const command = ['notams', 'active', 'EGLL', '--category', 'aerodrome', '--all', '--yes'];
+    const run = await notamify(command);
+    const text = await notamify([...command, '--output', 'text']);
     const result = JSON.parse(run.stdout);
 
     expect(run.code).toBe(0);
     expect(result.notams.map((entry: { id: string }) => entry.id)).toEqual(['n-1', 'n-3']);
     expect(result).toMatchObject({ complete: true, next_page: null, pages_fetched: 3, filtered_after_paging: true });
+    expect(text.stdout.trimEnd().split('\n').at(-1)).toBe('2 of 75 (before filters) NOTAMs shown; 3 page(s), ~3 credit(s).');
   });
 
   test('prints nothing but the error when a later page fails', async ({ api, notamify }) => {

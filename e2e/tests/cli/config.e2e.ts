@@ -15,6 +15,24 @@ async function writeConfig(file: string, config: Record<string, string>): Promis
 }
 
 test.describe('the key and the server addresses', () => {
+  test("are Notamify's own addresses, and no key, when nothing is set", async ({ api, notamify }) => {
+    const env = { ...NOTHING_SET, NOTAMIFY_MCP_URL: undefined };
+
+    // A dry run prints the request and sends nothing.
+    const notams = await notamify(['notams', 'active', 'EPWA', '--dry-run'], { env });
+    const listeners = await notamify(['watcher', 'listeners', 'list', '--dry-run'], { env });
+    const status = await notamify(['auth', 'status'], { env });
+
+    expect([notams.code, listeners.code, status.code]).toEqual([0, 0, 3]);
+    expect(JSON.parse(notams.stdout)).toMatchObject({
+      authenticated: false,
+      request: { method: 'GET', url: 'https://api.notamify.com/api/v2/notams?location=EPWA&page=1&per_page=30' },
+    });
+    expect(JSON.parse(listeners.stdout).request).toEqual({ method: 'GET', url: 'https://watcher.notamify.com/listeners' });
+    expect(JSON.parse(status.stdout)).toMatchObject({ authenticated: false, api_key: null, mcp_url: 'https://mcp.notamify.com/mcp' });
+    expect(api.requests()).toEqual([]);
+  });
+
   test('come from the config file when the environment has none', async ({ api, notamify, workdir }) => {
     const file = join(workdir, '.config/notamify/config.json');
     await writeConfig(file, { api_base_url: `${api.url}/file-api`, watcher_base_url: `${api.url}/file-watcher`, token: 'key-from-the-file' });

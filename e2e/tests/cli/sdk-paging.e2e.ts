@@ -148,8 +148,9 @@ for call in (
     { name: 'drops the connection half way', reply: { cutOff: true, body: '{"notams": []' }, printed: 'failed APIError 0\n' },
     { name: 'answers with a web page', reply: { body: '<html>proxy</html>' }, printed: 'failed APIError 200\n' },
     { name: 'answers without a NOTAM list', reply: { json: { total_count: 45, page: 1, per_page: 30 } }, printed: 'failed ValidationError None\n' },
+    { name: 'answers without a count', reply: { json: { notams: FIVE.slice(0, 2), page: 1, per_page: 2 } }, printed: 'failed ValidationError None\n' },
   ];
-  test.for(failures)('gets an error, never an empty list, when the API $name', async ({ reply, printed }, { api, program }) => {
+  test.for(failures)('gets an error, never a list that looks complete, when the API $name', async ({ reply, printed }, { api, program }) => {
     api.on('GET /api/notams', reply);
 
     const run = await program(READ_ALL);
