@@ -66,7 +66,7 @@ With both `--origin` and `--destination`, the briefing also covers NOTAMs along 
 - `--departure-time` and `--arrival-time`: planned take-off and landing. With both, NOTAMs are checked at the time the flight passes them.
 - `--cruise-altitude`: in feet (FL360 is 36000), for a route that does not state a level. `--corridor`: NM to look on each side of the track, 1-100 (default 10).
 
-If the briefing text has an "En-route coverage" note, the route was not fully checked, or not at all: tell the user. If the command exits 3 with code `api_key_required` and `rejected_fields`, account sign-in does not accept those options, and nothing was charged. Ask the user whether to use an API key or go without them; do not drop them silently.
+If the briefing text has an "En-route coverage" note, the route was not fully checked, or not at all: tell the user.
 
 ## Exit codes
 

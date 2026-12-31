@@ -80,10 +80,6 @@ class Backend:
         """Credits per call, or None when unknown."""
         raise NotImplementedError
 
-    def rejected_fields(self, operation: str, payload: Mapping[str, Any]) -> list[str]:
-        """Payload fields this sign-in would refuse, found without spending credits."""
-        return []
-
 
 class ApiKeyBackend(Backend):
     mode = "api_key"
@@ -232,18 +228,6 @@ class AccountBackend(Backend):
             return int(rate) if rate is not None else None
         rate = policy.get("read_credits")
         return int(rate) if rate is not None else None
-
-    def rejected_fields(self, operation: str, payload: Mapping[str, Any]) -> list[str]:
-        # The tool's input schema says which fields the server accepts. Listing tools is free.
-        name = ACCOUNT_TOOLS[operation]
-        schema = next((tool.get("inputSchema") or {} for tool in self.mcp.list_tools() if tool.get("name") == name), {})
-        accepted = schema.get("properties") or {}
-        others = schema.get("additionalProperties")
-        # A server may drop a field it does not list, so saying nothing about other fields counts as a no.
-        # A schema that lists no fields at all says nothing about any of them.
-        if others is True or isinstance(others, Mapping) or (others is None and not accepted):
-            return []
-        return [field for field in self.arguments(operation, payload) if field not in accepted]
 
 
 def credits_charged(response: Mapping[str, Any]) -> tuple[int | None, str | None]:

@@ -1483,22 +1483,6 @@ def _normalize_flight_body(body: Mapping[str, Any]) -> dict[str, Any]:
     return to_jsonable(model.model_dump(mode="json", exclude_none=True))
 
 
-def _require_route_support(backend: Backend, operation: str, body: Mapping[str, Any]) -> None:
-    """Say so before asking to spend credits when this sign-in cannot take the en-route fields."""
-    if not any(name in body for name in ROUTE_FLAGS):
-        return
-    rejected = [name for name in backend.rejected_fields(operation, body) if name in ROUTE_FLAGS]
-    if rejected:
-        raise CLIError(
-            "api_key_required",
-            f"Account sign-in does not accept {', '.join(rejected)}; an API key does.",
-            EXIT_AUTH,
-            f"Use an API key (regular API rate): run `{PROG} auth login --api-key` once, then add --auth api-key. "
-            "Or leave these fields out.",
-            details={"rejected_fields": rejected},
-        )
-
-
 def cmd_flight_create(ctx: Context) -> None:
     body = _flight_request(ctx.args)
     key = getattr(ctx.args, "idempotency_key", None)
@@ -1512,7 +1496,6 @@ def cmd_flight_create(ctx: Context) -> None:
     credits = ctx.cost_text(backend, "flight_create")
     if ctx.plan_operation(backend, "flight_create", body, credits):
         return
-    _require_route_support(backend, "flight_create", body)
     route = " → ".join(str(loc.get("location")) for loc in body.get("locations", []))
     ctx.confirm(f"Creating a flight briefing for {route}", credits)
     job = backend.call("flight_create", body)
@@ -1647,7 +1630,6 @@ def cmd_prioritize(ctx: Context) -> None:
     credits = ctx.cost_text(backend, "prioritize")
     if ctx.plan_operation(backend, "prioritize", body, credits):
         return
-    _require_route_support(backend, "prioritize", body)
     ctx.confirm(f"Prioritizing NOTAM {body['notam_id']} for this flight", credits)
     result = backend.call("prioritize", body)
     charges = _Charges(backend, "prioritize")
