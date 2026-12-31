@@ -75,6 +75,20 @@ test.describe('notamify briefing flight create', () => {
   });
 });
 
+test.describe('notamify briefing flight status', () => {
+  const states: { state: string; reply: Reply }[] = [
+    { state: 'processing', reply: { json: job('processing') } },
+    { state: 'failed', reply: { status: 500, json: job('failed') } },
+  ];
+  test.for(states)('says in text that a job is $state, not completed', async ({ state, reply }, { api, notamify }) => {
+    api.on(`GET /api/notams/briefing/${JOB}`, reply);
+
+    const run = await notamify(['briefing', 'flight', 'status', JOB, '--output', 'text']);
+
+    expect(run.stdout).toBe(`Briefing ${JOB}: ${state} (updated 2026-11-08 10:01Z)\n`);
+  });
+});
+
 test.describe('a finished flight briefing', () => {
   test('gives every critical restriction under its airport', async ({ api, notamify }) => {
     const restrictions = [

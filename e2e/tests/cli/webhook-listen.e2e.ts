@@ -58,6 +58,26 @@ test.describe('notamify webhook listen', () => {
     ]);
   });
 
+  test('says in text which delivery is signed, and which NOTAM a replacement changes', async ({ startNotamify }) => {
+    const port = await freePort();
+    const url = `http://127.0.0.1:${port}/webhooks/notamify`;
+    const args = ['webhook', 'listen', '--port', String(port), '--count', '2', '--allow-unsigned', '--output', 'text'];
+    const listener = startNotamify(args, { env: { NOTAMIFY_WEBHOOK_SECRET: SECRET } });
+    await expect.poll(listener.stdout).toContain('Press Ctrl-C to stop.\n');
+    const replacement = JSON.stringify({ ...JSON.parse(DELIVERY), kind: 'lifecycle', change: { changed_notam_id: 'n0', notam_type: 'R' } });
+
+    const statuses = [await deliver(url, DELIVERY), await deliver(url, replacement, signature(replacement))];
+    const ended = await listener.result;
+
+    expect(statuses).toEqual([202, 202]);
+    expect(ended.stdout.replaceAll(/^\d{4}-\d\d-\d\d \d\d:\d\dZ/gm, '<now>').trimEnd().split('\n')).toEqual([
+      `Listening on ${url}`,
+      'Press Ctrl-C to stop.',
+      '<now>  interpretation  A1234/26  EPWA  [UNSIGNED]',
+      '<now>  lifecycle  A1234/26  EPWA  [verified]  changes n0',
+    ]);
+  });
+
   test('refuses deliveries that are unsigned, forged, changed or old, and does not print them', async ({ startNotamify }) => {
     const port = await freePort();
     const url = `http://127.0.0.1:${port}/webhooks/notamify`;

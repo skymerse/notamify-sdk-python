@@ -22,11 +22,33 @@ const answers: { name: string; args: string[]; route: string; json: unknown; mis
     missing: ['total_count'],
   },
   {
+    // With 30 taken for granted, a program that reads pages of 2 would stop after the first.
+    name: 'a NOTAM list without its page number and size',
+    args: ['notams', 'active', 'EPWA'],
+    route: 'GET /api/notams',
+    json: { notams: [notam('n-1')], total_count: 45 },
+    missing: ['page', 'per_page'],
+  },
+  {
+    name: 'a NOTAM without its id, number, location and text',
+    args: ['notams', 'active', 'EPWA'],
+    route: 'GET /api/notams',
+    json: { notams: [notam('n-1', { id: undefined, notam_number: undefined, location: undefined, message: undefined })], total_count: 1, ...PAGE },
+    missing: ['notams.0.id', 'notams.0.notam_number', 'notams.0.location', 'notams.0.message'],
+  },
+  {
     name: 'a NOTAM without its validity',
     args: ['notams', 'active', 'EPWA'],
     route: 'GET /api/notams',
     json: { notams: [notam('n-1', { starts_at: undefined, ends_at: undefined, is_estimated: undefined, is_permanent: undefined })], total_count: 1, ...PAGE },
     missing: ['notams.0.starts_at', 'notams.0.ends_at', 'notams.0.is_estimated', 'notams.0.is_permanent'],
+  },
+  {
+    name: 'an interpretation without its text',
+    args: ['notams', 'active', 'EPWA'],
+    route: 'GET /api/notams',
+    json: { notams: [notam('n-1', { interpretation: { ...INTERPRETATION, description: undefined, excerpt: undefined } })], total_count: 1, ...PAGE },
+    missing: ['notams.0.interpretation.description', 'notams.0.interpretation.excerpt'],
   },
   {
     name: 'an affected element without its type, identifier and effect',
@@ -50,6 +72,13 @@ const answers: { name: string; args: string[]; route: string; json: unknown; mis
     missing: ['summary'],
   },
   {
+    name: 'a flight briefing job without its status',
+    args: ['briefing', 'flight', 'status', JOB],
+    route: `GET /api/notams/briefing/${JOB}`,
+    json: { ...completed({ locations: [], briefing: { text: 'RWY 11/29 is closed.' } }), status: undefined },
+    missing: ['status'],
+  },
+  {
     name: 'a completed flight without its briefing',
     args: ['briefing', 'flight', 'wait', JOB],
     route: `GET /api/notams/briefing/${JOB}`,
@@ -64,6 +93,13 @@ const answers: { name: string; args: string[]; route: string; json: unknown; mis
     missing: ['response.briefing.text'],
   },
   {
+    name: 'a critical restriction without its airport',
+    args: ['briefing', 'flight', 'wait', JOB],
+    route: `GET /api/notams/briefing/${JOB}`,
+    json: completed({ locations: [], briefing: { text: 'RWY 11/29 is closed.', critical_operational_restrictions: [{ items: ['RWY 11/29 closed'] }] } }),
+    missing: ['response.briefing.critical_operational_restrictions.0.location_code'],
+  },
+  {
     name: 'a rating without its NOTAM',
     args: ['prioritize', 'n-1', ...ORIGIN, '--yes'],
     route: 'POST /api/notams/prioritisation',
@@ -71,11 +107,11 @@ const answers: { name: string; args: string[]; route: string; json: unknown; mis
     missing: ['notams'],
   },
   {
-    name: 'a rated NOTAM without its priority',
+    name: 'a rated NOTAM without its priority and the reason',
     args: ['prioritize', 'n-1', ...ORIGIN, '--yes'],
     route: 'POST /api/notams/prioritisation',
-    json: { notams: [{ notam: notam('n-1'), explanation: 'Affects the departure runway' }], total_count: 1, ...PAGE },
-    missing: ['notams.0.priority'],
+    json: { notams: [{ notam: notam('n-1') }], total_count: 1, ...PAGE },
+    missing: ['notams.0.priority', 'notams.0.explanation'],
   },
 ];
 

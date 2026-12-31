@@ -114,6 +114,19 @@ print(json.dumps([updated.id, updated.webhook_url, updated.mode.value, updated.l
     expect(JSON.parse(run.stdout)).toEqual(['l1', 'https://hooks.example.test/2', 'prod', false, false]);
   });
 
+  test('pauses one', async ({ api, program }) => {
+    api.on('PUT /watcher/listeners/l1', ({ body }) => ({ json: { ...LISTENER, ...(body as object) } }));
+
+    const run = await program(`
+from notamify_sdk import NotamifyClient
+
+print(NotamifyClient().update_listener("l1", "https://hooks.example.test/2", active=False).active)
+`);
+
+    expect(api.requests('PUT /watcher/listeners/l1')[0]?.body).toEqual({ name: '', webhook_url: 'https://hooks.example.test/2', filters: {}, active: false });
+    expect(run.stdout).toBe('False\n');
+  });
+
   test('clears the emails and the name when it sends them empty', async ({ api, program }) => {
     api.on('PUT /watcher/listeners/l1', { json: LISTENER });
 
@@ -315,5 +328,38 @@ print(json.dumps([rated.notam.id, rated.priority.value, rated.explanation, rated
       notam_id: 'n-priority',
       locations: [{ ...FLIGHT_LOCATION, always_include_est: true }],
     });
+  });
+
+  test('waits longer for an answer it pays for than for a list', async ({ api, program }) => {
+    const delayMs = 1_500;
+    api.on('GET /api/notams', { delayMs, ...page() });
+    api.on('GET /api/notams/briefing/simple', { delayMs, json: { location: 'KJFK', summary: 'RWY 04L/22R is closed.', notam_ids: [] } });
+    api.on('POST /api/notams/briefing', { delayMs, status: 201, json: { uuid: 'job-1', status: 'pending' } });
+    api.on('POST /api/notams/prioritisation', { delayMs, ...page({ notam: notam('n-1'), priority: 'HIGH', explanation: 'Closed runway' }) });
+
+    const run = await program(`
+from concurrent.futures import ThreadPoolExecutor
+from notamify_sdk import APIError, NotamifyClient
+
+client = NotamifyClient(timeout=0.5)
+flight = {"locations": [{"location": "KJFK", "type": "origin", "starts_at": "2026-02-25T10:00:00Z", "ends_at": "2026-02-25T12:00:00Z"}]}
+
+def ends(call):
+    try:
+        return call() and "answered"
+    except APIError as error:
+        return f"failed {error.status}"
+
+with ThreadPoolExecutor() as pool:
+    print(*pool.map(ends, (
+        lambda: client.get_active_notams({"location": ["KJFK"]}),
+        lambda: client.generate_airport_briefing({"location": "KJFK"}),
+        lambda: client.create_async_briefing(flight),
+        lambda: client.prioritize_notam({**flight, "notam_id": "n-1"}),
+    )), sep="\\n")
+print(NotamifyClient().timeout, NotamifyClient().generation_timeout)
+`);
+
+    expect(run).toEqual({ code: 0, signal: null, stdout: 'failed 0\nanswered\nanswered\nanswered\n10.0 120.0\n', stderr: '' });
   });
 });
