@@ -135,15 +135,17 @@ class AccountCommandTests(AccountCLITestCase):
 
     def test_route_the_server_does_not_accept_is_refused_before_confirming(self):
         old_fields = ("locations", "aircraft_type", "idempotency_key", "notam_id")
-        self.account.tool("create_flight_briefing", {"uuid": JOB, "mcp_billing": BILLING}, accepts=old_fields)
-        self.account.tool("prioritize_notam_for_flight", {"notams": [], "mcp_billing": BILLING}, accepts=old_fields)
-        for command in (["briefing", "flight", "create"], ["prioritize", "N1"]):
-            for confirm in ([], ["--yes"]):
-                with self.subTest(command=command[0], confirm=confirm):
-                    code, _, err = self.run_json(*command, *FLIGHT, "--route", "SOXER DCT LAM", "--corridor", "20", *confirm)
-                    self.assertEqual((code, err["error"]["code"]), (3, "api_key_required"))
-                    self.assertEqual(err["error"]["rejected_fields"], ["filed_route", "corridor_nm"])
-                    self.assertIn("--auth api-key", err["error"]["remediation"])
+        # The server refuses other fields, says nothing about them (so it may drop them), or takes no fields at all.
+        for accepts, others in ((old_fields, False), (old_fields, None), ((), False)):
+            self.account.tool("create_flight_briefing", {"uuid": JOB, "mcp_billing": BILLING}, accepts=accepts, others=others)
+            self.account.tool("prioritize_notam_for_flight", {"notams": [], "mcp_billing": BILLING}, accepts=accepts, others=others)
+            for command in (["briefing", "flight", "create"], ["prioritize", "N1"]):
+                for confirm in ([], ["--yes"]):
+                    with self.subTest(command=command[0], confirm=confirm, accepts=accepts, others=others):
+                        code, _, err = self.run_json(*command, *FLIGHT, "--route", "SOXER DCT LAM", "--corridor", "20", *confirm)
+                        self.assertEqual((code, err["error"]["code"]), (3, "api_key_required"))
+                        self.assertEqual(err["error"]["rejected_fields"], ["filed_route", "corridor_nm"])
+                        self.assertIn("--auth api-key", err["error"]["remediation"])
         self.assertEqual(self.account.tool_calls, [])
 
     def test_follow_up_command_keeps_the_sign_in_that_can_see_the_job(self):
@@ -171,14 +173,19 @@ class AccountCommandTests(AccountCLITestCase):
         self.assertEqual((code, data["job"]["status"]), (0, "completed"), err)
 
     def test_route_is_sent_when_the_server_accepts_it(self):
-        self.account.tool(
-            "create_flight_briefing",
-            {"uuid": JOB, "mcp_billing": BILLING},
-            accepts=("locations", "idempotency_key", *ROUTE_FLAGS),
-        )
-        code, _, err = self.run_json("briefing", "flight", "create", *FLIGHT, "--route", "SOXER DCT LAM", "--yes", "--no-wait")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self.account.tool_calls[-1][1]["filed_route"], "SOXER DCT LAM")
+        old_fields = ("locations", "idempotency_key")
+        for schema in (
+            {"accepts": (*old_fields, *ROUTE_FLAGS)},
+            {"accepts": old_fields, "others": True},
+            {"accepts": old_fields, "others": {}},  # the same as True
+            {},  # lists no fields, so it says nothing about any of them
+        ):
+            with self.subTest(schema):
+                self.account.tool_calls.clear()
+                self.account.tool("create_flight_briefing", {"uuid": JOB, "mcp_billing": BILLING}, **schema)
+                code, _, err = self.run_json("briefing", "flight", "create", *FLIGHT, "--route", "SOXER DCT LAM", "--yes", "--no-wait")
+                self.assertEqual(code, 0, err)
+                self.assertEqual([args["filed_route"] for _, args in self.account.tool_calls], ["SOXER DCT LAM"])
 
     def test_flights_without_a_route_need_no_schema_check(self):
         self.account.tool("create_flight_briefing", {"uuid": JOB, "mcp_billing": BILLING}, accepts=("locations", "idempotency_key"))

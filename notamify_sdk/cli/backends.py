@@ -237,9 +237,12 @@ class AccountBackend(Backend):
         # The tool's input schema says which fields the server accepts. Listing tools is free.
         name = ACCOUNT_TOOLS[operation]
         schema = next((tool.get("inputSchema") or {} for tool in self.mcp.list_tools() if tool.get("name") == name), {})
-        if schema.get("additionalProperties") is not False:
-            return []
         accepted = schema.get("properties") or {}
+        others = schema.get("additionalProperties")
+        # A server may drop a field it does not list, so saying nothing about other fields counts as a no.
+        # A schema that lists no fields at all says nothing about any of them.
+        if others is True or isinstance(others, Mapping) or (others is None and not accepted):
+            return []
         return [field for field in self.arguments(operation, payload) if field not in accepted]
 
 

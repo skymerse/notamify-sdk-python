@@ -65,12 +65,17 @@ class FakeAccountServer:
     def stop(self) -> None:
         self.api.stop()
 
-    def tool(self, name: str, handler: ToolHandler | dict[str, Any], *, accepts: tuple[str, ...] | None = None) -> None:
-        """Serve a tool. With ``accepts``, its input schema allows only those arguments."""
+    def tool(
+        self, name: str, handler: ToolHandler | dict[str, Any], *, accepts: tuple[str, ...] | None = None, others: Any = False
+    ) -> None:
+        """Serve a tool. With ``accepts``, its input schema lists those arguments, and ``others`` is
+        what it says about any other one (additionalProperties); None leaves that out."""
         self.tools[name] = handler if callable(handler) else (lambda _args, value=handler: value)
         self.tool_schemas[name] = {"type": "object"}
         if accepts is not None:
-            self.tool_schemas[name] |= {"properties": {field: {} for field in accepts}, "additionalProperties": False}
+            self.tool_schemas[name]["properties"] = {field: {} for field in accepts}
+            if others is not None:
+                self.tool_schemas[name]["additionalProperties"] = others
 
     def expire_access_tokens(self) -> None:
         with self.lock:
