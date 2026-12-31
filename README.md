@@ -241,10 +241,19 @@ uv run python ./examples/local_service_run.py
 ## Development
 
 ```bash
-make test                        # unit tests, CLI tests and the API spec coverage check
+make e2e                         # end-to-end tests of the built and installed packages
+make test                        # unit tests and the API spec coverage check
 make spec                        # refresh tests/fixtures/openapi.json from the live API
 uv tool install --editable ./cli # put this checkout's `notamify` command on PATH
 ```
+
+### Testing
+
+Ordinary behaviour gets an end-to-end test in `e2e/`. Unit tests in `tests/` are for critical behaviour (sign-in tokens, webhook signatures, complete NOTAM lists, spending credits, coverage of the API spec) and for what cannot be tested from outside.
+
+`make e2e` builds both wheels, installs them in a clean environment and runs the `notamify` command and small Python programs against a local server. It needs Node 22.22.3 or newer and uv, but no API key: the tests cannot reach an outside host. `make e2e PYTHON=3.10` picks another Python version. After a first run, `cd e2e && npm test` repeats the tests without rebuilding the wheels.
+
+CI runs both suites on Python 3.10 to 3.13. The release workflow runs the end-to-end tests on the files it is about to publish.
 
 `tests/test_spec_coverage.py` checks that the SDK covers every operation, parameter and field in the public OpenAPI document. The SDK may model fields the document does not list; the check only fails when the SDK is missing something the document has.
 
