@@ -37,11 +37,11 @@ const answers: { name: string; args: string[]; route: string; json: unknown; mis
     missing: ['notams.0.id', 'notams.0.notam_number', 'notams.0.location', 'notams.0.message'],
   },
   {
-    name: 'a NOTAM without its validity',
+    name: 'a NOTAM without its validity and time of issue',
     args: ['notams', 'active', 'EPWA'],
     route: 'GET /api/notams',
-    json: { notams: [notam('n-1', { starts_at: undefined, ends_at: undefined, is_estimated: undefined, is_permanent: undefined })], total_count: 1, ...PAGE },
-    missing: ['notams.0.starts_at', 'notams.0.ends_at', 'notams.0.is_estimated', 'notams.0.is_permanent'],
+    json: { notams: [notam('n-1', { starts_at: undefined, ends_at: undefined, issued_at: undefined, is_estimated: undefined, is_permanent: undefined })], total_count: 1, ...PAGE },
+    missing: ['notams.0.starts_at', 'notams.0.ends_at', 'notams.0.issued_at', 'notams.0.is_estimated', 'notams.0.is_permanent'],
   },
   {
     name: 'an interpretation without its text',
@@ -72,11 +72,11 @@ const answers: { name: string; args: string[]; route: string; json: unknown; mis
     missing: ['summary'],
   },
   {
-    name: 'a flight briefing job without its status',
+    name: 'a flight briefing job without its status and times',
     args: ['briefing', 'flight', 'status', JOB],
     route: `GET /api/notams/briefing/${JOB}`,
-    json: { ...completed({ locations: [], briefing: { text: 'RWY 11/29 is closed.' } }), status: undefined },
-    missing: ['status'],
+    json: { uuid: JOB, response: { locations: [], briefing: { text: 'RWY 11/29 is closed.' } } },
+    missing: ['status', 'created_at', 'updated_at'],
   },
   {
     name: 'a completed flight without its briefing',
