@@ -9,11 +9,15 @@ at /calls and the number of revoked sign-ins at /revoked, until it is stopped.
 import json
 import sys
 import threading
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tests._fake_account import FakeAccountServer  # noqa: E402
+
+# A test starts several commands at once. Python lets only 5 connections wait, and resets the next one when it is busy.
+ThreadingHTTPServer.request_queue_size = 128
 
 server = FakeAccountServer()
 for name, result in json.loads(sys.argv[1]).items():
