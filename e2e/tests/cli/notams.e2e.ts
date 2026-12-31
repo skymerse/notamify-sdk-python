@@ -20,6 +20,16 @@ test.describe('notamify notams active', () => {
     ]);
   });
 
+  test('says in text too that there is more', async ({ api, notamify }) => {
+    api.on('GET /api/notams', paged(MANY));
+
+    const first = await notamify(['notams', 'active', 'EPWA', '--output', 'text']);
+    const last = await notamify(['notams', 'active', 'EPWA', '--page', '2', '--output', 'text']);
+
+    expect(first.stdout.trimEnd().split('\n').at(-1)).toBe('30 of 45 NOTAMs shown; 1 page(s), ~1 credit(s). More: --page 2 or --all.');
+    expect(last.stdout.trimEnd().split('\n').at(-1)).toBe('15 of 45 NOTAMs shown; 1 page(s), ~1 credit(s).');
+  });
+
   test('asks before it spends credits on every page', async ({ api, notamify }) => {
     const run = await notamify(['notams', 'active', 'EPWA', '--all']);
 
@@ -61,7 +71,7 @@ test.describe('notamify notams active', () => {
     { name: 'does not answer in time', reply: { delayMs: 5_000, ...page() }, code: 7, error: 'network_error' },
     { name: 'drops the connection half way', reply: { cutOff: true, body: '{"notams": []' }, code: 7, error: 'network_error' },
     { name: 'answers with a web page', reply: { body: '<html>proxy</html>' }, code: 7, error: 'invalid_response' },
-    { name: 'answers without a NOTAM list', reply: { json: {} }, code: 1, error: 'invalid_response' },
+    { name: 'answers without a NOTAM list', reply: { json: { total_count: 45, page: 1, per_page: 30 } }, code: 1, error: 'invalid_response' },
     { name: 'refuses the key', reply: { status: 401, json: { error: 'Invalid API key' } }, code: 3, error: 'auth_invalid' },
   ];
   for (const mode of ['json', 'text']) {
@@ -106,5 +116,17 @@ test.describe('notamify affected', () => {
         schedule: 'Daily 20:00-04:00 UTC',
       },
     ]);
+  });
+
+  test('says when it has not looked at every NOTAM', async ({ api, notamify }) => {
+    api.on('GET /api/notams', paged(MANY));
+
+    const text = await notamify(['affected', 'EPWA', '--output', 'text']);
+    const json = await notamify(['affected', 'EPWA']);
+
+    expect(text.stdout.trimEnd().split('\n').at(-1)).toBe(
+      '30 affected elements in 30 of 45 NOTAMs; ~1 credit(s). Incomplete: more NOTAMs on --page 2, or use --all.',
+    );
+    expect(JSON.parse(json.stdout)).toMatchObject({ notams_scanned: 30, total_count: 45, complete: false, next_page: 2 });
   });
 });

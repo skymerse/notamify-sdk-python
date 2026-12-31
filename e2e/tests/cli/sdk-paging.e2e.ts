@@ -52,6 +52,29 @@ for notam in NotamifyClient().notams.active({"location": ["EGLL"], "category": [
     expect(run.stdout).toBe('n-1\nn-3\n');
   });
 
+  test('gets each kind of list from its own address', async ({ api, program }) => {
+    const addresses = ['notams', 'notams/raw', 'notams/nearby', 'notams/archive', 'notams/recently-expired'].map((name) => `/api/${name}`);
+    for (const address of addresses) api.on(`GET ${address}`, paged([1, 2, 3].map((number) => notam(`${address} ${number}`))));
+
+    const run = await program(`
+from notamify_sdk import NotamifyClient
+
+notams = NotamifyClient().notams
+for pager in (
+    notams.active({"location": ["EPWA"]}, per_page=2),
+    notams.raw({"location": ["EPWA"]}, per_page=2),
+    notams.nearby({"lat": 50.1, "lon": 20.2}, per_page=2),
+    notams.historical({"valid_at": "2026-02-20"}, per_page=2),
+    notams.recently_expired({"location": ["EPWA"]}, per_page=2),
+):
+    for notam in pager:
+        print(notam.id)
+`);
+
+    expect({ code: run.code, stderr: run.stderr }).toEqual({ code: 0, stderr: '' });
+    expect(run.stdout.trimEnd().split('\n')).toEqual(addresses.flatMap((address) => [1, 2, 3].map((number) => `${address} ${number}`)));
+  });
+
   test('can stop after a number of pages and read the page details', async ({ api, program }) => {
     api.on('GET /api/notams', paged(FIVE));
 
@@ -124,7 +147,7 @@ for call in (
     { name: 'does not answer in time', reply: { delayMs: 5_000, json: { notams: [], total_count: 0, page: 1, per_page: 2 } }, printed: 'failed APIError 0\n' },
     { name: 'drops the connection half way', reply: { cutOff: true, body: '{"notams": []' }, printed: 'failed APIError 0\n' },
     { name: 'answers with a web page', reply: { body: '<html>proxy</html>' }, printed: 'failed APIError 200\n' },
-    { name: 'answers without a NOTAM list', reply: { json: {} }, printed: 'failed ValidationError None\n' },
+    { name: 'answers without a NOTAM list', reply: { json: { total_count: 45, page: 1, per_page: 30 } }, printed: 'failed ValidationError None\n' },
   ];
   test.for(failures)('gets an error, never an empty list, when the API $name', async ({ reply, printed }, { api, program }) => {
     api.on('GET /api/notams', reply);
