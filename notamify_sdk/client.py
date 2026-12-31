@@ -46,7 +46,7 @@ def _package_version() -> str:
     try:
         return version("notamify-sdk")
     except PackageNotFoundError:
-        return "0.4.0"
+        return "0.5.0"
 
 
 SDK_VERSION = _package_version()
