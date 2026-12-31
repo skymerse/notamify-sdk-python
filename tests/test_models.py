@@ -5,6 +5,7 @@ from pydantic import ValidationError
 from notamify_sdk.models import (
     ActiveNotamsQuery,
     BriefingResponse,
+    GenerateFlightBriefingRequest,
     HistoricalNotamsQuery,
     Listener,
     ListenerRequest,
@@ -205,6 +206,23 @@ class ModelTests(unittest.TestCase):
             }
         )
         self.assertEqual(model.critical_operational_restrictions[0].location_role.value, "origin")
+
+    def test_flight_route_limits(self):
+        location = {"location": "EPWA", "starts_at": "2026-11-09T08:00:00Z", "ends_at": "2026-11-09T10:00:00Z"}
+        for field, allowed, refused in (
+            ("filed_route", ["", "DCT", "X" * 2000], ["X" * 2001]),
+            ("cruise_level_ft", [1, 60000], [0, 60001, 350.5]),
+            ("corridor_nm", [1, 12.5, 100], [0.9, 100.1]),
+            ("departure_datetime", ["2026-11-09T09:00:00Z"], ["soon"]),
+            ("arrival_datetime", ["2026-11-09T11:30:00Z"], ["later"]),
+        ):
+            for value in allowed:
+                with self.subTest(field=field, allowed=value):
+                    request = GenerateFlightBriefingRequest.model_validate({"locations": [location], field: value})
+                    self.assertIsNotNone(getattr(request, field))
+            for value in refused:
+                with self.subTest(field=field, refused=value), self.assertRaises(ValidationError):
+                    GenerateFlightBriefingRequest.model_validate({"locations": [location], field: value})
 
     def test_listener_request_accepts_nested_lifecycle_shape(self):
         model = ListenerRequest.model_validate(

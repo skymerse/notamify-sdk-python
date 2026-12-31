@@ -84,6 +84,17 @@ CATEGORIES = [
     "OTHER",
     "ALL",
 ]
+# Seconds. Status checks are free but count towards the API's limit of 20 requests a minute.
+DEFAULT_POLL_INTERVAL = 10
+DEFAULT_WAIT_TIMEOUT = 300
+# Request fields of the en-route assessment, and the flags that set them.
+ROUTE_FLAGS = {
+    "filed_route": "--route",
+    "cruise_level_ft": "--cruise-altitude",
+    "corridor_nm": "--corridor",
+    "departure_datetime": "--departure-time",
+    "arrival_datetime": "--arrival-time",
+}
 
 
 # Parser ------------------------------------------------------------------
@@ -297,7 +308,60 @@ def _add_flight(parser: argparse.ArgumentParser) -> None:
     group.add_argument(
         "--body",
         metavar="FILE",
-        help="full JSON request body from a file, or - for stdin; replaces the flight flags",
+        help="full JSON request body from a file, or - for stdin; replaces the flight and en-route flags",
+    )
+    route = parser.add_argument_group(
+        "en-route (NOTAMs along the way are assessed when both --origin and --destination are given)"
+    )
+    route.add_argument(
+        "--route",
+        dest="filed_route",
+        metavar="ROUTE",
+        help="filed ATC route, e.g. 'N0480F360 SOXER DCT OBOKA DCT LAM' (default: the direct track)",
+    )
+    route.add_argument(
+        "--cruise-altitude",
+        dest="cruise_level_ft",
+        type=int,
+        metavar="FEET",
+        help="planned cruise altitude in feet, e.g. 36000, when --route does not state a level",
+    )
+    route.add_argument(
+        "--corridor",
+        dest="corridor_nm",
+        type=float,
+        metavar="NM",
+        help="how far to look on each side of the track, 1-100 (API default 10)",
+    )
+    route.add_argument(
+        "--departure-time",
+        dest="departure_datetime",
+        metavar="TIME",
+        help="planned take-off: ISO 8601, now, or +6h (UTC). With --arrival-time, NOTAMs are checked "
+        "at the time the flight passes them",
+    )
+    route.add_argument(
+        "--arrival-time",
+        dest="arrival_datetime",
+        metavar="TIME",
+        help="planned landing, same formats; a relative value counts from --departure-time",
+    )
+
+
+def _add_polling(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--wait-timeout",
+        type=float,
+        default=DEFAULT_WAIT_TIMEOUT,
+        metavar="SECONDS",
+        help=f"give up waiting after this long (default {DEFAULT_WAIT_TIMEOUT})",
+    )
+    parser.add_argument(
+        "--interval",
+        type=float,
+        default=DEFAULT_POLL_INTERVAL,
+        metavar="SECONDS",
+        help=f"time between status checks, which count towards your request limit (default {DEFAULT_POLL_INTERVAL})",
     )
 
 
@@ -536,25 +600,35 @@ def build_parser() -> Parser:
         "create",
         cmd_flight_create,
         CommandMeta(
-            "Start a flight briefing job; add --wait to block until it finishes",
+            "Create a flight briefing and wait for it; --no-wait returns the job UUID at once",
             credits="5",
             confirmation="always",
             examples=[
-                f"{PROG} briefing flight create --origin EPWA@now/+2h --destination EGLL@+2h/+3h --aircraft B738 --yes --wait",
-                f"{PROG} briefing flight create --body request.json --yes",
+                f"{PROG} briefing flight create --origin EPWA@now/+2h --destination EGLL@+2h/+3h --aircraft B738 --yes",
+                f"{PROG} briefing flight create --origin EPWA@now/+2h --destination EGLL@+2h/+5h --aircraft B738 "
+                "--route 'N0480F360 SOXER DCT OBOKA DCT LAM' --departure-time +1h --arrival-time +2.5h --yes",
+                f"{PROG} briefing flight create --body request.json --yes --no-wait",
             ],
+        ),
+        description=(
+            "Create a flight briefing and wait for it, which can take a few minutes. Exits 0 with the briefing,\n"
+            "1 if the job fails, and 7 if --wait-timeout passes first; the job then keeps running, and\n"
+            f"`{PROG} briefing flight wait UUID` picks it up. --no-wait returns the job UUID at once."
         ),
     )
     _add_flight(p)
-    p.add_argument("--wait", action="store_true", help="poll until the job completes or fails")
+    p.add_argument(
+        "--no-wait", dest="wait", action="store_false", help="submit the briefing and return its job UUID without waiting"
+    )
+    # Waiting used to need --wait. Keep it working without listing it in help.
+    p.add_argument("--wait", action="store_true", default=True, help=argparse.SUPPRESS)
     p.add_argument(
         "--idempotency-key",
         metavar="KEY",
         help="account sign-in only: reuse a key to retry the same request without a second charge "
         "(default: a new key per run)",
     )
-    p.add_argument("--wait-timeout", type=float, default=300, metavar="SECONDS", help="give up waiting after this long (default 300)")
-    p.add_argument("--interval", type=float, default=3, metavar="SECONDS", help="poll interval (default 3)")
+    _add_polling(p)
 
     p = _add_command(
         flight,
@@ -574,8 +648,7 @@ def build_parser() -> Parser:
         ),
     )
     p.add_argument("uuid", metavar="UUID", help="job UUID")
-    p.add_argument("--wait-timeout", type=float, default=300, metavar="SECONDS", help="give up after this long (default 300)")
-    p.add_argument("--interval", type=float, default=3, metavar="SECONDS", help="poll interval (default 3)")
+    _add_polling(p)
 
     # prioritize
     p = _add_command(
@@ -1352,8 +1425,8 @@ def _location_spec(value: str, location_type: str | None) -> dict[str, Any]:
 def _flight_request(args: argparse.Namespace) -> dict[str, Any]:
     flags = ("origin", "destination", "alternate", "fir", "aircraft", "origin_runway", "destination_runway", "destination_procedure")
     if args.body:
-        if any(getattr(args, name) for name in flags):
-            raise CLIError("invalid_arguments", "--body replaces the flight flags; use one or the other", EXIT_USAGE)
+        if any(getattr(args, name) is not None for name in (*flags, *ROUTE_FLAGS)):
+            raise CLIError("invalid_arguments", "--body replaces the flight and en-route flags; use one or the other", EXIT_USAGE)
         try:
             text = sys.stdin.read() if args.body == "-" else Path(args.body).expanduser().read_text(encoding="utf-8")
             body = json.loads(text)
@@ -1379,9 +1452,25 @@ def _flight_request(args: argparse.Namespace) -> dict[str, Any]:
                 "origin_runway": args.origin_runway,
                 "destination_runway": args.destination_runway,
                 "destination_procedure": args.destination_procedure,
+                **_route_fields(args),
             }
         )
     )
+
+
+def _route_fields(args: argparse.Namespace) -> dict[str, Any]:
+    """The en-route fields from their flags, checked before anything is sent."""
+    fields = {name: getattr(args, name) for name in ROUTE_FLAGS}
+    given = [flag for name, flag in ROUTE_FLAGS.items() if fields[name] is not None]
+    if given and not (args.origin and args.destination):
+        raise CLIError("invalid_arguments", f"give both --origin and --destination to use {', '.join(given)}", EXIT_USAGE)
+    if fields["filed_route"] is not None and not fields["filed_route"].strip():
+        raise CLIError("invalid_arguments", "--route is empty; leave it out to assess the direct track", EXIT_USAGE)
+    departure = _time(args.departure_datetime)
+    arrival = _time(args.arrival_datetime, base=departure)
+    if departure and arrival and arrival <= departure:
+        raise CLIError("invalid_arguments", "--arrival-time must be after --departure-time", EXIT_USAGE)
+    return {**fields, "departure_datetime": departure, "arrival_datetime": arrival}
 
 
 def _normalize_flight_body(body: Mapping[str, Any]) -> dict[str, Any]:
@@ -1414,12 +1503,12 @@ def cmd_flight_create(ctx: Context) -> None:
     charges.add(job)
     job_id = str(job.get("uuid", ""))
     if ctx.args.wait:
-        _announce_job(ctx, job_id)
-        _wait_for_briefing(ctx, job_id, backend)
+        _announce_job(ctx, job_id, charges.fields())
+        _wait_for_briefing(ctx, job_id, backend, charges.fields())
         return
     ctx.out.emit(
-        _envelope({"job": strip_extras(job), **charges.fields(), "next": f"{PROG} briefing flight wait {job_id}"}),
-        lambda d: f"Briefing job {job_id} is {job.get('status') or 'pending'}.\nWait for it: {PROG} briefing flight wait {job_id}",
+        _envelope({"job": strip_extras(job), **charges.fields(), "next": _wait_command(ctx, job_id)}),
+        lambda d: f"Briefing job {job_id} is {job.get('status') or 'pending'}.\nWait for it: {d['next']}",
     )
 
 
@@ -1437,7 +1526,7 @@ def cmd_flight_wait(ctx: Context) -> None:
     backend = ctx.backend("flight_status")
     if ctx.plan_operation(backend, "flight_status", {"uuid": job_id}, "free"):
         return
-    _wait_for_briefing(ctx, job_id, backend)
+    _wait_for_briefing(ctx, job_id, backend, {"auth": backend.mode})
 
 
 def _uuid(value: str) -> str:
@@ -1447,31 +1536,42 @@ def _uuid(value: str) -> str:
         raise CLIError("invalid_arguments", f"invalid briefing UUID {value!r}", EXIT_USAGE) from exc
 
 
-def _announce_job(ctx: Context, job_id: str) -> None:
-    """Report the accepted job before waiting, so it is never lost if waiting fails."""
+def _wait_command(ctx: Context, job_id: str) -> str:
+    """The command that picks a job up again. It keeps --auth: a job is visible only to the sign-in that created it."""
+    auth = getattr(ctx.args, "auth", None)
+    return f"{PROG} briefing flight wait {job_id}" + (f" --auth {auth}" if auth else "")
+
+
+def _announce_job(ctx: Context, job_id: str, billing: Mapping[str, Any]) -> None:
+    """Report the accepted job and its cost before waiting, so neither is lost if waiting fails."""
     if ctx.out.json:
-        ctx.out.stderr.write(json.dumps({"event": "briefing_accepted", "uuid": job_id}) + "\n")
+        event = {"event": "briefing_accepted", "uuid": job_id, **billing, "next": _wait_command(ctx, job_id)}
+        ctx.out.stderr.write(json.dumps(event) + "\n")
         ctx.out.stderr.flush()
     else:
-        ctx.out.note(f"Briefing job {job_id} accepted; waiting… (check later: {PROG} briefing flight wait {job_id})")
+        ctx.out.note(
+            f"Briefing job {job_id} accepted, {_credits_phrase(billing)}. Waiting for it, which can take a few minutes…\n"
+            f"If this stops, pick it up with: {_wait_command(ctx, job_id)}"
+        )
 
 
-def _wait_for_briefing(ctx: Context, job_id: str, backend: Backend) -> None:
+def _wait_for_briefing(ctx: Context, job_id: str, backend: Backend, billing: Mapping[str, Any]) -> None:
+    """Poll until the job ends, then print it together with ``billing`` (its sign-in and credits)."""
     try:
-        _poll_briefing(ctx, job_id, backend)
+        _poll_briefing(ctx, job_id, backend, billing)
     except CLIError as exc:
         exc.details.setdefault("uuid", job_id)
         if exc.code not in ("briefing_failed",):
             exc.remediation = (exc.remediation + " " if exc.remediation else "") + (
-                f"The job exists; do not create it again. Check it with `{PROG} briefing flight wait {job_id}`."
+                f"The job exists; do not create it again. Check it with `{_wait_command(ctx, job_id)}`."
             )
         raise
     except KeyboardInterrupt:
-        ctx.out.stderr.write(f"\nBriefing job {job_id} keeps running; check it with `{PROG} briefing flight wait {job_id}`.\n")
+        ctx.out.note(f"\nBriefing job {job_id} keeps running; check it with `{_wait_command(ctx, job_id)}`.")
         raise
 
 
-def _poll_briefing(ctx: Context, job_id: str, backend: Backend) -> None:
+def _poll_briefing(ctx: Context, job_id: str, backend: Backend, billing: Mapping[str, Any]) -> None:
     args = ctx.args
     deadline = time.monotonic() + max(args.wait_timeout, 0)
     # Account calls share a per-minute limit with everything else the account runs.
@@ -1480,14 +1580,15 @@ def _poll_briefing(ctx: Context, job_id: str, backend: Backend) -> None:
         try:
             status = backend.call("flight_status", {"uuid": job_id})
         except CLIError as exc:
-            wait = exc.details.get("retry_after")
-            if exc.code == "rate_limited" and wait and time.monotonic() + wait < deadline:
-                time.sleep(wait)
+            # The limit is shared with other commands and does not affect the job, so wait it out.
+            pause = exc.details.get("retry_after") or max(interval, DEFAULT_POLL_INTERVAL)
+            if exc.code == "rate_limited" and time.monotonic() + pause < deadline:
+                time.sleep(pause)
                 continue
             raise
         state = str(status.get("status") or "")
         if state == "completed":
-            ctx.out.emit(_envelope({"job": strip_extras(status), "auth": backend.mode}), _render_briefing_status)
+            ctx.out.emit(_envelope({"job": strip_extras(status), **billing}), _render_briefing_status)
             return
         if state == "failed":
             raise CLIError(
@@ -1497,15 +1598,16 @@ def _poll_briefing(ctx: Context, job_id: str, backend: Backend) -> None:
                 "The job is terminal; do not keep polling. Create a new briefing if needed.",
                 details={"uuid": job_id},
             )
-        if time.monotonic() + interval > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             raise CLIError(
                 "timeout",
                 f"Briefing job {job_id} is still {state or 'pending'}.",
                 EXIT_TEMPORARY,
-                f"Polling is free: rerun `{PROG} briefing flight wait {job_id}`.",
+                f"Polling is free: rerun `{_wait_command(ctx, job_id)}`.",
                 details={"uuid": job_id, "status": state},
             )
-        time.sleep(interval)
+        time.sleep(min(interval, remaining))
 
 
 def _render_briefing_status(data: Mapping[str, Any]) -> str:
@@ -2073,7 +2175,7 @@ def _iter_commands(parser: argparse.ArgumentParser, path: list[str]) -> Iterable
 
 
 def _describe_argument(action: argparse.Action) -> dict[str, Any] | None:
-    if isinstance(action, (argparse._HelpAction, argparse._VersionAction)):
+    if isinstance(action, (argparse._HelpAction, argparse._VersionAction)) or action.help is argparse.SUPPRESS:
         return None
     entry: dict[str, Any] = {
         "name": action.option_strings[0] if action.option_strings else action.dest,
@@ -2094,7 +2196,8 @@ def _describe_argument(action: argparse.Action) -> dict[str, Any] | None:
         entry["choices"] = list(action.choices)
     if action.metavar and action.option_strings:
         entry["value"] = action.metavar
-    if action.default not in (None, argparse.SUPPRESS, False) and not isinstance(action.default, list):
+    # A flag's default is the state without it (True for --no-wait), which would read as "on by default".
+    if "flag" not in entry and action.default not in (None, argparse.SUPPRESS, False) and not isinstance(action.default, list):
         entry["default"] = action.default
     return entry
 
@@ -2121,7 +2224,8 @@ def describe_commands(parser: argparse.ArgumentParser) -> dict[str, Any]:
         "output": "Text on a terminal, JSON when stdout is not a terminal; force with --json, --output or NOTAMIFY_OUTPUT.",
         "errors": (
             'JSON mode writes JSON lines to stderr; on failure the last line is {"error": {"code", "message", '
-            '"exit_code", "remediation", ...}}. `auth login` first writes {"event": "sign_in", "url": ...}.'
+            '"exit_code", "remediation", ...}}. `auth login` first writes {"event": "sign_in", "url": ...}, and '
+            '`briefing flight create` writes {"event": "briefing_accepted", "uuid", "next", ...} before it waits.'
         ),
         "confirmation": (
             "Commands that may spend more than one credit or change Watcher state exit 4 unless --yes is given. "
@@ -2193,7 +2297,7 @@ def cmd_skill_install(ctx: Context) -> None:
 # Entry point --------------------------------------------------------------
 
 
-TIME_OPTIONS = {"--start", "--end", "--after", "--before"}
+TIME_OPTIONS = {"--start", "--end", "--after", "--before", "--departure-time", "--arrival-time"}
 _NEGATIVE_OFFSET = re.compile(r"^-\d+(?:\.\d+)?[mhd]$", re.I)
 
 
