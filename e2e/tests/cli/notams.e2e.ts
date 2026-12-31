@@ -1,0 +1,110 @@
+import { expect } from 'e2e';
+import type { Reply } from '../../support/fake-api.ts';
+import { notam, page, paged } from '../../support/notams.ts';
+import { test } from './fixtures.ts';
+
+const MANY = Array.from({ length: 45 }, (_, index) => notam(`n-${index}`));
+
+test.describe('notamify notams active', () => {
+  test('gives one page and says that there is more', async ({ api, notamify }) => {
+    api.on('GET /api/notams', paged(MANY));
+
+    const run = await notamify(['notams', 'active', 'epwa', '--effect', 'closed:runway']);
+    const result = JSON.parse(run.stdout);
+
+    expect({ code: run.code, stderr: run.stderr }).toEqual({ code: 0, stderr: '' });
+    expect(result.notams.map((entry: { id: string }) => entry.id)).toEqual(MANY.slice(0, 30).map(({ id }) => id));
+    expect(result).toMatchObject({ complete: false, next_page: 2, total_count: 45, pages_fetched: 1, credits_estimate: 1 });
+    expect(api.requests().map(({ query }) => query)).toEqual([
+      { location: ['EPWA'], affected_element: ['effect:CLOSED,type:RUNWAY'], page: ['1'], per_page: ['30'] },
+    ]);
+  });
+
+  test('asks before it spends credits on every page', async ({ api, notamify }) => {
+    const run = await notamify(['notams', 'active', 'EPWA', '--all']);
+
+    expect({ code: run.code, stdout: run.stdout }).toEqual({ code: 4, stdout: '' });
+    expect(JSON.parse(run.stderr).error).toMatchObject({
+      code: 'confirmation_required',
+      credits_estimate: 'up to 20 credits (1 per page)',
+      confirm_command: 'notamify notams active EPWA --all --yes',
+    });
+    expect(api.requests()).toEqual([]);
+  });
+
+  test('reads every page, past one that a filter left empty', async ({ api, notamify }) => {
+    // The API filters by category after paging, and total_count is the count before that.
+    api.on('GET /api/notams', ({ query }) => {
+      const number = Number(query.page?.[0]);
+      return { json: { notams: number === 2 ? [] : [notam(`n-${number}`)], total_count: 75, page: number, per_page: 30 } };
+    });
+
+    const run = await notamify(['notams', 'active', 'EGLL', '--category', 'aerodrome', '--all', '--yes']);
+    const result = JSON.parse(run.stdout);
+
+    expect(run.code).toBe(0);
+    expect(result.notams.map((entry: { id: string }) => entry.id)).toEqual(['n-1', 'n-3']);
+    expect(result).toMatchObject({ complete: true, next_page: null, pages_fetched: 3, filtered_after_paging: true });
+  });
+
+  test('prints nothing but the error when a later page fails', async ({ api, notamify }) => {
+    api.on('GET /api/notams', (request) => (request.query.page?.[0] === '2' ? { status: 503, json: { error: 'unavailable' } } : paged(MANY)(request)));
+
+    const run = await notamify(['notams', 'active', 'EPWA', '--all', '--yes']);
+
+    expect({ code: run.code, stdout: run.stdout }).toEqual({ code: 7, stdout: '' });
+    expect(JSON.parse(run.stderr).error).toMatchObject({ code: 'server_error', http_status: 503 });
+  });
+
+  const failures: { name: string; reply: Reply; code: number; error: string }[] = [
+    { name: 'is down', reply: { status: 503, json: { error: 'unavailable' } }, code: 7, error: 'server_error' },
+    { name: 'does not answer in time', reply: { delayMs: 5_000, ...page() }, code: 7, error: 'network_error' },
+    { name: 'drops the connection half way', reply: { cutOff: true, body: '{"notams": []' }, code: 7, error: 'network_error' },
+    { name: 'answers with a web page', reply: { body: '<html>proxy</html>' }, code: 7, error: 'invalid_response' },
+    { name: 'answers without a NOTAM list', reply: { json: {} }, code: 1, error: 'invalid_response' },
+    { name: 'refuses the key', reply: { status: 401, json: { error: 'Invalid API key' } }, code: 3, error: 'auth_invalid' },
+  ];
+  for (const mode of ['json', 'text']) {
+    test.for(failures)(`fails and lists nothing (${mode}) when the API $name`, async ({ reply, code, error }, { api, notamify }) => {
+      api.on('GET /api/notams', reply);
+
+      const run = await notamify(['notams', 'active', 'EPWA', '--timeout', '1', '--output', mode]);
+
+      expect({ code: run.code, stdout: run.stdout }).toEqual({ code, stdout: '' });
+      expect(run.stderr).toMatch(mode === 'json' ? new RegExp(`^\\{"error": \\{"code": "${error}", `) : /^error: \S/);
+    });
+  }
+});
+
+test.describe('notamify affected', () => {
+  test('shows what is closed, where and until when', async ({ api, notamify }) => {
+    api.on('GET /api/notams', page(notam('n-1')));
+
+    const text = await notamify(['affected', 'EPWA', '--output', 'text']);
+    const json = await notamify(['affected', 'EPWA']);
+
+    expect(text.stdout).toBe(
+      [
+        'LOCATION  TYPE    IDENTIFIER  EFFECT  NOTAM     VALID',
+        'EPWA      RUNWAY  11/29       CLOSED  A1234/26  2026-11-08 10:00Z → 2026-11-09 10:00Z',
+        '1 affected elements in 1 of 1 NOTAMs; ~1 credit(s).',
+        '',
+      ].join('\n'),
+    );
+    expect(JSON.parse(json.stdout).elements).toEqual([
+      {
+        location: 'EPWA',
+        type: 'RUNWAY',
+        identifier: '11/29',
+        effect: 'CLOSED',
+        details: 'Daily 20:00-04:00',
+        notam_id: 'n-1',
+        notam_number: 'A1234/26',
+        starts_at: '2026-11-08T10:00:00Z',
+        ends_at: '2026-11-09T10:00:00Z',
+        is_estimated: false,
+        schedule: 'Daily 20:00-04:00 UTC',
+      },
+    ]);
+  });
+});

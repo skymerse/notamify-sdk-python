@@ -1,0 +1,75 @@
+import { expect } from 'e2e';
+import type { Reply } from '../../support/fake-api.ts';
+import { test } from './fixtures.ts';
+
+const JOB = '22222222-2222-2222-2222-222222222222';
+const CREATE = [
+  'briefing', 'flight', 'create',
+  '--origin', 'EPWA@2026-11-09T08:00Z/2026-11-09T10:00Z',
+  '--destination', 'EGLL@2026-11-09T10:30Z/2026-11-09T13:00Z',
+  '--aircraft', 'b738',
+  '--route', 'N0480F360 SOXER DCT OBOKA DCT LAM',
+];
+const CONFIRMED = [...CREATE, '--yes', '--interval', '0.5'];
+
+const accepted: Reply = { status: 201, json: { uuid: JOB, status: 'pending', status_url: `/api/v2/notams/briefing/${JOB}` } };
+const job = (status: string, response?: unknown) => ({ uuid: JOB, status, created_at: '2026-11-08T10:00:00Z', updated_at: '2026-11-08T10:01:00Z', response });
+
+test.describe('notamify briefing flight create', () => {
+  test('asks before it spends credits', async ({ api, notamify }) => {
+    const run = await notamify(CREATE);
+
+    expect({ code: run.code, stdout: run.stdout }).toEqual({ code: 4, stdout: '' });
+    expect(JSON.parse(run.stderr).error).toMatchObject({ code: 'confirmation_required', credits_estimate: '5 credits' });
+    expect(api.requests()).toEqual([]);
+  });
+
+  test('sends the flight once, waits for the briefing and prints it', async ({ api, notamify }) => {
+    const states = [job('processing'), job('completed', { locations: [], briefing: { text: 'RWY 11/29 is closed.', critical_operational_restrictions: [] } })];
+    api.on('POST /api/notams/briefing', accepted);
+    api.on(`GET /api/notams/briefing/${JOB}`, () => ({ json: states.shift() }));
+
+    const run = await notamify(CONFIRMED);
+
+    expect(run.code).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({ job: { uuid: JOB, status: 'completed', response: { briefing: { text: 'RWY 11/29 is closed.' } } }, credits_estimate: 5 });
+    expect(JSON.parse(run.stderr)).toEqual({ event: 'briefing_accepted', uuid: JOB, auth: 'api_key', credits_estimate: 5, next: `notamify briefing flight wait ${JOB}` });
+    expect(api.requests('POST /api/notams/briefing').map(({ body }) => body)).toEqual([
+      {
+        locations: [
+          { location: 'EPWA', type: 'origin', starts_at: '2026-11-09T08:00:00Z', ends_at: '2026-11-09T10:00:00Z', always_include_est: true },
+          { location: 'EGLL', type: 'destination', starts_at: '2026-11-09T10:30:00Z', ends_at: '2026-11-09T13:00:00Z', always_include_est: true },
+        ],
+        aircraft_type: 'B738',
+        filed_route: 'N0480F360 SOXER DCT OBOKA DCT LAM',
+      },
+    ]);
+    expect(states).toEqual([]);
+  });
+
+  test('reports a failed briefing as failed', async ({ api, notamify }) => {
+    api.on('POST /api/notams/briefing', accepted);
+    // The API answers 500 for a failed job, with the job as the body.
+    api.on(`GET /api/notams/briefing/${JOB}`, { status: 500, json: job('failed') });
+
+    const run = await notamify(CONFIRMED);
+
+    expect({ code: run.code, stdout: run.stdout }).toEqual({ code: 1, stdout: '' });
+    expect(JSON.parse(run.stderr.trimEnd().split('\n')[1] ?? '').error).toMatchObject({ code: 'briefing_failed', uuid: JOB });
+  });
+
+  test('keeps the paid job, and does not order it again, when the API goes down', async ({ api, notamify }) => {
+    api.on('POST /api/notams/briefing', accepted);
+    api.on(`GET /api/notams/briefing/${JOB}`, { status: 503, json: { error: 'unavailable' } });
+
+    const run = await notamify(CONFIRMED);
+
+    expect({ code: run.code, stdout: run.stdout }).toEqual({ code: 7, stdout: '' });
+    expect(JSON.parse(run.stderr.trimEnd().split('\n')[1] ?? '').error).toMatchObject({
+      code: 'server_error',
+      uuid: JOB,
+      remediation: `Retry later. The job exists; do not create it again. Check it with \`notamify briefing flight wait ${JOB}\`.`,
+    });
+    expect(api.requests('POST /api/notams/briefing')).toHaveLength(1);
+  });
+});
