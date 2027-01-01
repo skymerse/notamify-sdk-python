@@ -60,6 +60,12 @@ ACCOUNT_TOOLS = {
 
 ACCOUNT_RATE_KEYS = {"airport": "airport", "flight_create": "flight", "prioritize": "prioritization"}
 
+# What a tool result must hold. Shown without it, a broken answer would read as "no NOTAMs".
+ACCOUNT_RESULT_FIELDS: dict[str, dict[str, type]] = {
+    **{operation: {"notams": list, "total_count": int} for operation in LIST_OPERATIONS},
+    "airport": {"summary": str},
+}
+
 RESPONSE_EXTRAS = ("retrieved_at", "source", "mcp_billing")
 
 
@@ -123,12 +129,7 @@ class ApiKeyBackend(Backend):
             # Request models are *Query / *Request; anything else is a response the API sent.
             if exc.title.endswith(("Query", "Request")):
                 raise CLIError("invalid_arguments", _validation_message(exc), EXIT_USAGE) from exc
-            raise CLIError(
-                "invalid_response",
-                f"unexpected response from Notamify: {_validation_message(exc)}",
-                EXIT_ERROR,
-                "Update the CLI (uv tool upgrade notamify); if it persists, report it.",
-            ) from exc
+            raise invalid_response(_validation_message(exc)) from exc
         return to_jsonable(result)
 
     def describe(self, operation: str, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -196,12 +197,16 @@ class AccountBackend(Backend):
         if not self.supports(operation):
             raise requires_api_key(operation)
         try:
-            return self.mcp.call_tool(ACCOUNT_TOOLS[operation], self.arguments(operation, payload))
+            result = self.mcp.call_tool(ACCOUNT_TOOLS[operation], self.arguments(operation, payload))
         except AccountError as exc:
             err = error_from_account(exc)
             if operation == "flight_status" and err.exit_code == EXIT_NOT_FOUND:
                 err.remediation = "Briefings are visible only to the sign-in method that created them (API key or account)."
             raise err from exc
+        missing = [name for name, kind in ACCOUNT_RESULT_FIELDS.get(operation, {}).items() if not isinstance(result.get(name), kind)]
+        if missing:
+            raise invalid_response(f"missing fields: {', '.join(missing)}")
+        return result
 
     def describe(self, operation: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         if not self.supports(operation):
@@ -239,6 +244,15 @@ def credits_charged(response: Mapping[str, Any]) -> tuple[int | None, str | None
 
 def strip_extras(response: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in response.items() if k not in RESPONSE_EXTRAS}
+
+
+def invalid_response(problem: str) -> CLIError:
+    return CLIError(
+        "invalid_response",
+        f"unexpected response from Notamify: {problem}",
+        EXIT_ERROR,
+        "Update the CLI (uv tool upgrade notamify); if it persists, report it.",
+    )
 
 
 def requires_api_key(operation: str | None = None) -> CLIError:

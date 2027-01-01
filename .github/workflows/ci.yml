@@ -2,6 +2,11 @@ name: CI
 
 on:
   pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -64,3 +69,6 @@ jobs:
           /tmp/cli/bin/pip install dist/notamify_sdk-*.whl dist/notamify-*.whl
           /tmp/cli/bin/notamify --version
           /tmp/cli/bin/notamify commands --json > /dev/null
+
+  e2e:
+    uses: ./.github/workflows/e2e.yml

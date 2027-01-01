@@ -1,0 +1,118 @@
+# End-to-end tests of the built and installed packages, on every supported Python.
+# ci.yml runs them on pull requests and on main, release.yml before publishing.
+name: e2e
+
+on:
+  workflow_call:
+    inputs:
+      distributions:
+        description: An artifact of the calling run that holds the wheels to test. Without it they are built here.
+        type: string
+        default: ""
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  E2E_TELEMETRY_DISABLED: "1"
+
+jobs:
+  wheels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact: ${{ inputs.distributions || 'e2e-wheels' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !inputs.distributions }}
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: ${{ !inputs.distributions }}
+        with:
+          version: 0.14.0
+          python-version: "3.13"
+      - name: Build
+        if: ${{ !inputs.distributions }}
+        run: make build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.distributions }}
+        with:
+          name: e2e-wheels
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  python:
+    name: python ${{ matrix.python-version }}
+    needs: wheels
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    defaults:
+      run:
+        shell: bash
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.24.0
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.wheels.outputs.artifact }}
+          path: e2e/.wheels
+      - name: Install the wheels in a clean environment
+        run: ./install.sh "$PYTHON_VERSION"
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - name: Every test must be able to fail
+        run: npm run gate
+      - name: Run
+        run: npm test -- --workers 4
+        env:
+          E2E_PYTHON: ${{ matrix.python-version }}
+      - name: Nothing skipped, nothing flaky
+        run: node gate.mjs report ".e2e/python-$PYTHON_VERSION/report.json" --min 98
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+      - name: Upload report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-report-python-${{ matrix.python-version }}
+          path: |
+            e2e/.e2e/*/report.json
+            e2e/.e2e/*/junit.xml
+            e2e/.e2e/*/results
+          include-hidden-files: true # .e2e starts with a dot
+          if-no-files-found: warn
+          retention-days: 7
+
+  # The one result to look at. GitHub counts a skipped job as passed, so this
+  # reads every result instead.
+  e2e:
+    needs: [wheels, python]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job must have succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done
